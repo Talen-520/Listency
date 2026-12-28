@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { Activity, Database, Mic, Play, Radio, Square, Timer } from "lucide-react";
 
 import { LivePanel } from "@/components/live-panel";
@@ -31,6 +32,7 @@ function formatStatusValue(value: string) {
 }
 
 export function TestCallView({
+  analyser,
   micReady,
   providerChoice,
   streamStatus,
@@ -43,6 +45,7 @@ export function TestCallView({
   onStartTest,
   onStopSession,
 }: {
+  analyser: AnalyserNode | null;
   micReady: boolean;
   providerChoice: string;
   streamStatus: string;
@@ -88,6 +91,7 @@ export function TestCallView({
           value={formatStatusValue(activeSession ? formatBytes(activeSession.audio_bytes) : "0 B")}
         />
       </div>
+      {analyser && <Waveform analyser={analyser} />}
       <div className="flex flex-wrap gap-3">
         <Button variant="outline" onClick={onRequestMic}>
           <Mic className="h-4 w-4" />
@@ -113,6 +117,32 @@ export function TestCallView({
       </div>
     </div>
   );
+}
+
+function Waveform({analyser}: {analyser: AnalyserNode}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const {t} = useI18n();
+  useEffect(() => {
+    const node = canvas.current;
+    const ctx = node?.getContext("2d");
+    if (!node || !ctx) return;
+    const samples = new Float32Array(analyser.fftSize);
+    let frame = 0;
+    function draw() {
+      if (!node || !ctx) return;
+      analyser.getFloatTimeDomainData(samples);
+      ctx.clearRect(0,0,node.width,node.height);
+      ctx.strokeStyle = getComputedStyle(node).color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      samples.forEach((v,i) => ctx.lineTo(i, 64 - Math.tanh(v*4)*62));
+      ctx.stroke();
+      frame = requestAnimationFrame(draw);
+    }
+    draw();
+    return () => cancelAnimationFrame(frame);
+  },[analyser]);
+  return <canvas ref={canvas} width={analyser.fftSize} height={128} aria-label={t("common.mic")} className="h-16 w-full rounded-lg bg-muted/40"/>;
 }
 
 function TestCallStatusCard({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {

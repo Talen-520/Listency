@@ -286,7 +286,9 @@ async def _handle_tool_call(
         db.add_tool_call(tool_name or "unknown_tool", payload, output, "failed", session_id, output["error"])
     else:
         try:
-            result = tool_registry.call(tool_name, payload, ToolContext(db=db, session_id=session_id, phone_manager=phone_manager))
+            result = await asyncio.to_thread(
+                tool_registry.call, tool_name, payload, ToolContext(db=db, session_id=session_id, phone_manager=phone_manager)
+            )
             if tool_name == "transfer_call":
                 target = str(payload.get("target") or "")
                 reason = str(payload.get("reason") or "")

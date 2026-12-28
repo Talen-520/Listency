@@ -80,6 +80,11 @@ Listency は macOS と Windows でローカル実行できます。API key、事
 - macOS と Windows 向けデスクトップアプリ体験
 - 自動の安全な tunnel による Twilio 電話番号接続
 
+**開発版の新機能（v0.5.1 には未収録）：** 初期設定ガイド、5 種類のテンプレート、
+マイク波形、通話時間の設定、スタッフ別の転送、店舗側での予約確定・変更・取消。
+Google カレンダーと Twilio SMS は任意です。[設定手順](docs/PHONE_SETUP.md#staff-and-bookings)
+をご覧ください。
+
 ## クイックスタート
 
 一般ユーザー:
@@ -161,7 +166,8 @@ backend は意図的に薄く保っています。session 管理、ローカル 
 - Sessions、transcripts、tool calls、phone records はローカル SQLite に保存されます。
 - packaged build はローカルデータを OS の app data directory に保存します。
 - Business profile text と prompts は、active session 中に選択した provider へ送信されるまではローカルに残ります。
-- 自動 phone setup では public tunnel 経由で `/phone/*` webhook routes のみを公開します。通常のローカル app API は tunnel host からアクセスできません。
+- 開発版の公開トンネルは選択した電話サービスのコールバックとメディアストリームに限定し、Twilio の署名を検証します。
+- Google カレンダーのサービスアカウント鍵はローカルの SQLite に平文で保存されます。データベースとバックアップを保護してください。スタッフ名や部署名は AI への指示に含まれる場合があります。
 
 active session 中は、provider API が audio、text、prompts、tool results を受け取る可能性があります。実際の顧客データを使う前に、各 provider のデータポリシーを確認してください。
 

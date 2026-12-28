@@ -1,4 +1,5 @@
 import { Bot, Plus, Save, Settings2 } from "lucide-react";
+import { templates, type Template } from "./templates";
 import { useState } from "react";
 
 import { Field } from "@/components/field";
@@ -27,12 +28,13 @@ export function AgentView({
   activeAgentId: string;
   agent: AgentProfile;
   onAgentChange: (agent: AgentProfile) => void;
-  onAddAgent: () => void;
+  onAddAgent: (template?: Template) => void;
   onSelectAgent: (agentId: string) => void;
   onDeleteAgent: (agentId: string) => void;
   onSave: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const [adding, setAdding] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const canDelete = agents.length > 1;
 
@@ -51,7 +53,7 @@ export function AgentView({
               value={activeAgentId}
               onValueChange={(nextAgentId) => {
                 if (nextAgentId === ADD_AGENT_VALUE) {
-                  onAddAgent();
+                  setAdding(true);
                   return;
                 }
                 if (nextAgentId !== activeAgentId) {
@@ -116,6 +118,24 @@ export function AgentView({
         </Button>
       </div>
 
+      <Sheet open={adding} onOpenChange={setAdding}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{t("action.addAgent")}</SheetTitle>
+            <SheetDescription>{t("agent.systemPrompt")}</SheetDescription>
+          </SheetHeader>
+          <div className="mt-6 divide-y overflow-y-auto">
+            {templates.map(template => <button key={template.en} className="block w-full px-2 py-4 text-left text-sm hover:bg-muted"
+              onClick={() => { setAdding(false); onAddAgent(template); }}>
+              <span className="font-medium">{template[language]}</span>
+              <span className="mt-1 block break-words text-xs text-muted-foreground">{template.tools.join(" · ")}</span>
+            </button>)}
+          </div>
+          <SheetFooter><Button variant="outline" onClick={() => { setAdding(false); onAddAgent(); }}>
+            {{ en: "Default agent", zh: "默认助手", ja: "標準エージェント" }[language]}
+          </Button></SheetFooter>
+        </SheetContent>
+      </Sheet>
       <Sheet open={manageOpen} onOpenChange={setManageOpen}>
         <SheetContent>
           <SheetHeader>

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 from voice_agent.storage.database import Database
@@ -30,6 +31,7 @@ class ToolRegistryTest(unittest.TestCase):
             self.assertEqual(calls[0]["status"], "completed")
 
     def test_check_availability_returns_manual_candidate_slots(self) -> None:
+        friday = date.today() + timedelta(days=11-date.today().weekday())
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db = Database(Path(tmp) / "test.sqlite3")
             db.set_calendar_availability(
@@ -38,15 +40,15 @@ class ToolRegistryTest(unittest.TestCase):
                         {
                             "id": "slot-1",
                             "label": "Friday 7 PM haircut",
-                            "start": "2026-07-03T19:00:00",
-                            "end": "2026-07-03T19:30:00",
+                            "start": f"{friday}T19:00:00",
+                            "end": f"{friday}T19:30:00",
                             "capacity": 1,
                         },
                         {
                             "id": "slot-2",
                             "label": "Saturday 10 AM haircut",
-                            "start": "2026-07-04T10:00:00",
-                            "end": "2026-07-04T10:30:00",
+                            "start": f"{friday + timedelta(days=1)}T10:00:00",
+                            "end": f"{friday + timedelta(days=1)}T10:30:00",
                             "capacity": 1,
                         },
                     ]

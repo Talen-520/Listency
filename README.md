@@ -80,6 +80,11 @@ Listency runs locally on macOS and Windows. API keys, business information, tran
 - Desktop app experience for macOS and Windows
 - Twilio phone number connection with automatic secure tunnel setup
 
+**In development (not in v0.5.1):** first-call setup, five agent templates,
+live microphone waveform, adjustable call limits, staff routing and owner-approved
+bookings with optional Google Calendar and Twilio SMS. See the
+[setup guide](docs/PHONE_SETUP.md#staff-and-bookings) before connecting services.
+
 ## Quick Start
 
 For users:
@@ -176,8 +181,11 @@ happen only when a Test Call or inbound phone call starts an AI session.
 - Packaged builds store local data in the operating system app data directory.
 - Business profile text and prompts stay local until sent to a selected provider
   during an active session.
-- Automatic phone setup exposes only `/phone/*` webhook routes through the
-  public tunnel; normal local app APIs remain blocked from the tunnel host.
+- The development build restricts the public tunnel to the selected provider's
+  callbacks and media stream. It validates Twilio signatures.
+- A connected Google Calendar service account key is stored unencrypted in local
+  SQLite. Protect the database and its backups. Staff names and departments can
+  be included in AI instructions.
 
 Provider APIs may still receive audio, text, prompts, and tool results during
 active sessions. Review each provider's data policy before using real customer

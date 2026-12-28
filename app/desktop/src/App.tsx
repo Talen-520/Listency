@@ -7,6 +7,7 @@ import { AgentView } from "@/features/agent/agent-view";
 import { AnalyticsView } from "@/features/analytics/analytics-view";
 import { BusinessView } from "@/features/business/business-view";
 import { DashboardView } from "@/features/dashboard/dashboard-view";
+import { SetupGuide } from "@/features/dashboard/setup-guide";
 import { EvaluationsView } from "@/features/evaluations/evaluations-view";
 import { InboxView } from "@/features/inbox/inbox-view";
 import { LogsView } from "@/features/logs/logs-view";
@@ -22,7 +23,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 export function App() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [view, setView] = useState<View>("dashboard");
   const data = useAppData();
   const updater = useAppUpdater({ hasActiveSession: Boolean(data.activeSession) });
@@ -172,7 +173,8 @@ export function App() {
             activeAgentId={data.activeAgentId}
             agent={data.agent}
             onAgentChange={data.setAgent}
-            onAddAgent={() => void data.runAction(data.createAgent, t("toast.agentAdded"))}
+            onAddAgent={(template) => void data.runAction(
+              () => data.createAgent(template?.[language], template?.prompt), t("toast.agentAdded"))}
             onSelectAgent={(agentId) => void data.runAction(() => data.selectAgent(agentId), t("toast.agentSelected"))}
             onDeleteAgent={(agentId) => void data.runAction(() => data.deleteAgent(agentId), t("toast.agentDeleted"))}
             onSave={() => void data.runAction(data.saveAgent, t("toast.agentSaved"))}
@@ -206,6 +208,7 @@ export function App() {
       case "test":
         return (
           <TestCallView
+            analyser={realtime.analyser}
             micReady={realtime.micReady}
             providerChoice={data.providerChoice}
             streamStatus={realtime.streamStatus}
@@ -281,6 +284,11 @@ export function App() {
       onStartRuntime={() => void data.runAction(api.startRuntime, t("toast.runtimeStarted"))}
       onStopRuntime={() => void data.runAction(api.stopRuntime, t("toast.runtimeStopped"))}
     >
+      {view === "dashboard" && data.backendHealth.available && (
+        <SetupGuide checks={data.readinessChecks} connected={data.phoneStatus.configured}
+          tested={data.sessions.some(s => s.mode === "test_call" && Boolean(s.ended_at) && !s.error_message)}
+          navigate={setView} />
+      )}
       {renderView()}
     </AppShell>
   );

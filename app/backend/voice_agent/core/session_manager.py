@@ -154,7 +154,8 @@ class SessionManager:
         provider = self.providers[provider_key]
         session_id = str(uuid.uuid4())
         started_at = datetime.now(tz=UTC)
-        timeout_at = started_at + timedelta(seconds=self.session_limit_seconds)
+        limit = self.session_limit_seconds
+        timeout_at = started_at + timedelta(seconds=limit)
         provider_events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
         agent = self.db.get_active_agent()
@@ -164,6 +165,10 @@ class SessionManager:
         if business_content:
             instructions = f"{instructions}\n\nBusiness information:\n{business_content}".strip()
         if call_context:
+            from voice_agent.phone.staff import directory
+            staff = [f"{p.name} ({p.department})" for p in directory(self.db)]
+            if staff:
+                instructions += "\nAsk for permission before transferring. Use the exact staff name or department as target: " + ", ".join(staff)
             instructions = (
                 f"{instructions}\n\n"
                 "Phone call context:\n"
@@ -209,7 +214,7 @@ class SessionManager:
             f"Business hours status: {business_hours_status['status']}.",
             {"session_id": session_id, "business_hours": business_hours_status},
         )
-        timeout_task = asyncio.create_task(self._timeout_session(session_id))
+        timeout_task = asyncio.create_task(self._timeout_session(session_id, limit))
         active = ActiveSession(
             id=session_id,
             provider=provider_key,
@@ -272,7 +277,7 @@ class SessionManager:
         if message:
             lines.append(f"- After-hours message: {message}")
         if transfer_target:
-            lines.append(f"- After-hours transfer target: {transfer_target}")
+            lines.append("- An after-hours transfer destination is configured. Use the default staff target.")
         if mode == "take_callback":
             lines.append(
                 "- Collect the caller's name, phone number if available, and a concise callback request. "
@@ -297,13 +302,13 @@ class SessionManager:
             return {"id": session_id, "status": SessionStatus.STOPPED, "ended_reason": reason}
 
         active.status = SessionStatus.STOPPING
-        if active.timeout_task:
+        if active.timeout_task and active.timeout_task is not asyncio.current_task():
             active.timeout_task.cancel()
         provider = self.providers.get(active.provider)
         if provider:
             await provider.close_session(active.handle)
 
-        if reason == EndReason.TIMEOUT_5_MINUTES:
+        if reason in {EndReason.TIMEOUT, EndReason.TIMEOUT_5_MINUTES}:
             status = SessionStatus.TIMEOUT
         elif reason in {EndReason.PROVIDER_ERROR, EndReason.NETWORK_ERROR}:
             status = SessionStatus.ERROR
@@ -503,10 +508,10 @@ class SessionManager:
             return None
         return await active.provider_events.get()
 
-    async def _timeout_session(self, session_id: str) -> None:
+    async def _timeout_session(self, session_id: str, limit: int) -> None:
         try:
-            await asyncio.sleep(self.session_limit_seconds)
-            await self.stop_session(session_id, EndReason.TIMEOUT_5_MINUTES)
+            await asyncio.sleep(limit)
+            await self.stop_session(session_id, EndReason.TIMEOUT)
         except asyncio.CancelledError:
             return
 
@@ -516,6 +521,7 @@ class SessionManager:
             EndReason.CALLER_HUNG_UP: "caller hung up",
             EndReason.AGENT_HUNG_UP: "AI ended the call",
             EndReason.TIMEOUT_5_MINUTES: "5 minute session limit reached",
+            EndReason.TIMEOUT: "Session time limit reached",
             EndReason.PROVIDER_ERROR: "provider error",
             EndReason.NETWORK_ERROR: "network connection lost",
             EndReason.BACKEND_SHUTDOWN: "backend shutdown",

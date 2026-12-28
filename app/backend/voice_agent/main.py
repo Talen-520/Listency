@@ -11,8 +11,11 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from twilio.request_validator import RequestValidator
+from starlette.datastructures import FormData
 
 from voice_agent import __version__
+from voice_agent.calendar import reservations
 from voice_agent.analytics import build_local_analytics
 from voice_agent.config.env_store import EnvStore
 from voice_agent.core.business_hours import WEEKDAYS, default_business_hours, resolve_business_hours
@@ -21,6 +24,7 @@ from voice_agent.core.state import EndReason
 from voice_agent.core.voice_preview import DEFAULT_PREVIEW_TEXT, VoicePreviewService
 from voice_agent.evaluations import default_evaluation_scenarios, run_agent_evaluation
 from voice_agent.phone import PhoneManager
+from voice_agent.phone.staff import Staff, directory
 from voice_agent.phone.base import PhoneConfigError
 from voice_agent.phone.telnyx import TelnyxPhoneAdapter
 from voice_agent.phone.telnyx_stream import handle_telnyx_media_stream
@@ -137,7 +141,16 @@ class FollowUpTaskStatusUpdate(BaseModel):
 
 db = Database()
 env_store = EnvStore()
-tool_registry = build_default_registry()
+def configured_registry(database: Database):
+    registry = build_default_registry()
+    for tool in registry.list_tools():
+        name = tool["name"]
+        if database.get_setting(f"tool.enabled.{name}") == "false":
+            registry.set_enabled(name, False)
+    return registry
+
+
+tool_registry = configured_registry(db)
 
 
 def enabled_tools_for_provider() -> list[dict[str, Any]]:
@@ -158,6 +171,7 @@ def enabled_tools_for_provider() -> list[dict[str, Any]]:
 
 session_manager = SessionManager(
     db=db,
+    session_limit_seconds=60 * int(db.get_setting("call_minutes", "5")),
     env_store=env_store,
     list_tools_for_provider=enabled_tools_for_provider,
     providers={
@@ -187,16 +201,44 @@ app.add_middleware(
 
 
 def _is_public_tunnel_host(host: str) -> bool:
+    # Unknown and stale tunnel hosts must never fall through to local APIs.
+    return host.lower().split(":", 1)[0] not in {"localhost", "127.0.0.1"}
+
+
+def valid_twilio_signature(request: Request | WebSocket, form: FormData) -> bool:
     env = env_store.read()
-    public_host = public_tunnel_manager.public_host(env)
-    if not public_host:
+    token = env.get("TWILIO_AUTH_TOKEN", "")
+    signature = request.headers.get("x-twilio-signature", "")
+    base = public_tunnel_manager.status(env).public_base_url.rstrip("/")
+    if env.get("PHONE_PROVIDER") != "twilio" or not token or not signature or not base:
         return False
-    return host.split(":", 1)[0].lower() == public_host.split(":", 1)[0].lower()
+    url = base + request.url.path
+    if request.url.query:
+        url += "?" + request.url.query
+    urls = [url]
+    if request.scope["type"] == "websocket":
+        ws = url.replace("https://", "wss://", 1)
+        urls.extend([ws, ws + "/", url + "/"])
+    validator = RequestValidator(token)
+    return signature.isascii() and any(validator.validate(candidate, form, signature) for candidate in urls)
 
 
-def _parse_form_body(body: bytes) -> dict[str, str]:
-    parsed = urllib.parse.parse_qs(body.decode("utf-8"), keep_blank_values=True)
-    return {key: values[-1] if values else "" for key, values in parsed.items()}
+async def signed_twilio_form(request: Request) -> dict[str, str]:
+    form = FormData(urllib.parse.parse_qsl((await request.body()).decode(), keep_blank_values=True))
+    if not valid_twilio_signature(request, form):
+        raise HTTPException(403, "Invalid Twilio request")
+    return dict(form)
+
+
+class CallLimit(BaseModel):
+    minutes: int = Field(ge=1, le=60)
+
+
+@app.put("/call-limit")
+async def set_call_limit(update: CallLimit):
+    db.set_setting("call_minutes", str(update.minutes))
+    session_manager.session_limit_seconds = update.minutes * 60
+    return update
 
 
 def _telnyx_number(value: Any) -> str:
@@ -250,8 +292,14 @@ def _safe_json_record(record: dict[str, Any]) -> dict[str, Any]:
 @app.middleware("http")
 async def restrict_public_tunnel_surface(request: Request, call_next):
     host = request.headers.get("host", "")
-    if _is_public_tunnel_host(host) and not request.url.path.startswith("/phone/"):
-        return JSONResponse({"detail": "This public phone connection only accepts phone provider webhooks."}, status_code=404)
+    if _is_public_tunnel_host(host):
+        routes = {
+            "twilio": {"/phone/twilio/inbound", "/phone/twilio/status", "/phone/twilio/dial-result"},
+            "telnyx": {"/phone/telnyx/webhook"},
+        }
+        provider = env_store.read().get("PHONE_PROVIDER", "")
+        if request.method != "POST" or request.url.path not in routes.get(provider, set()):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
     return await call_next(request)
 
 
@@ -347,6 +395,19 @@ async def local_analytics(window: str = "24h") -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/staff")
+async def list_staff():
+    return directory(db)
+
+
+@app.put("/staff")
+async def save_staff(people: list[Staff]):
+    if len({p.name.casefold() for p in people}) != len(people):
+        raise HTTPException(400, "Use a unique name for each staff member.")
+    db.set_setting("staff", json.dumps([p.model_dump() for p in people]))
+    return people
+
+
 @app.get("/phone/status")
 async def phone_status() -> dict[str, Any]:
     return phone_manager.status()
@@ -423,7 +484,7 @@ async def _twilio_debugger_diagnostics(env: dict[str, str], phone_calls: list[di
 
 @app.post("/phone/twilio/inbound")
 async def twilio_inbound(request: Request) -> Response:
-    form = _parse_form_body(await request.body())
+    form = await signed_twilio_form(request)
     env = env_store.read()
     tunnel = public_tunnel_manager.status(env)
     if tunnel.status != "running" or not tunnel.public_ws_url:
@@ -444,7 +505,7 @@ async def twilio_inbound(request: Request) -> Response:
 
 @app.post("/phone/twilio/status")
 async def twilio_status(request: Request) -> dict[str, Any]:
-    form = _parse_form_body(await request.body())
+    form = await signed_twilio_form(request)
     db.add_log(
         "info",
         "twilio_call_status",
@@ -454,8 +515,20 @@ async def twilio_status(request: Request) -> dict[str, Any]:
     return {"ok": True}
 
 
+@app.post("/phone/twilio/dial-result")
+async def dial_result(request: Request) -> Response:
+    form = await signed_twilio_form(request)
+    status = form.get("DialCallStatus", "")
+    phone_manager.record_dial_result(form.get("CallSid", ""), status)
+    message = "" if status == "completed" else "<Say>Sorry, no one is available right now.</Say>"
+    return Response(f"<Response>{message}<Hangup/></Response>", media_type="application/xml")
+
+
 @app.websocket("/phone/twilio/media")
 async def twilio_media(websocket: WebSocket) -> None:
+    if not valid_twilio_signature(websocket, FormData()):
+        await websocket.close(code=1008)
+        return
     await handle_twilio_media_stream(
         websocket,
         db=db,
@@ -467,6 +540,8 @@ async def twilio_media(websocket: WebSocket) -> None:
 
 @app.post("/phone/telnyx/webhook")
 async def telnyx_webhook(request: Request) -> dict[str, Any]:
+    if env_store.read().get("PHONE_PROVIDER") != "telnyx":
+        raise HTTPException(404)
     payload = await request.json()
     data = payload.get("data") if isinstance(payload, dict) else {}
     data = data if isinstance(data, dict) else {}
@@ -516,6 +591,9 @@ async def telnyx_webhook(request: Request) -> dict[str, Any]:
 
 @app.websocket("/phone/telnyx/media")
 async def telnyx_media(websocket: WebSocket) -> None:
+    if env_store.read().get("PHONE_PROVIDER") != "telnyx":
+        await websocket.close(code=1008)
+        return
     await handle_telnyx_media_stream(
         websocket,
         db=db,
@@ -704,7 +782,9 @@ async def _handle_provider_tool_call(websocket: WebSocket, session_id: str, even
         db.add_tool_call(tool_name or "unknown_tool", payload, output, "failed", session_id, output["error"])
     else:
         try:
-            result = tool_registry.call(tool_name, payload, ToolContext(db=db, session_id=session_id, phone_manager=phone_manager))
+            result = await asyncio.to_thread(
+                tool_registry.call, tool_name, payload, ToolContext(db=db, session_id=session_id, phone_manager=phone_manager)
+            )
             if tool_name == "transfer_call":
                 target = str(payload.get("target") or "")
                 reason = str(payload.get("reason") or "")
@@ -924,6 +1004,39 @@ async def save_calendar_availability(update: CalendarAvailabilityUpdate) -> dict
     return {"availability": db.set_calendar_availability(update.model_dump())}
 
 
+class GoogleConfig(BaseModel):
+    id: str = ""
+    credentials: str = ""
+
+
+class BookingChange(BaseModel):
+    version: str = ""
+    start: str = ""
+    end: str = ""
+    cancel: bool = False
+    sms: bool = False
+
+
+@app.get("/calendar/google")
+def google_config():
+    return {"id": reservations.calendar_settings(db).get("id", "")}
+
+
+@app.put("/calendar/google")
+def connect_calendar(update: GoogleConfig):
+    return reservations.configure_calendar(db, update.id.strip(), update.credentials)
+
+
+@app.get("/reservations/{task_id}")
+def get_reservation(task_id: int):
+    return {"booking": reservations.reservation(db, task_id)}
+
+
+@app.put("/reservations/{task_id}")
+def manage_reservation(task_id: int, update: BookingChange):
+    return reservations.manage(db, env_store, task_id, update)
+
+
 @app.get("/follow-up-tasks")
 async def list_follow_up_tasks(limit: int = 100, status: str | None = None) -> dict[str, Any]:
     if status and status not in {"new", "in_progress", "done", "dismissed"}:
@@ -940,9 +1053,12 @@ async def update_follow_up_task_status(task_id: int, update: FollowUpTaskStatusU
 
 
 @app.delete("/follow-up-tasks/{task_id}")
-async def delete_follow_up_task(task_id: int) -> dict[str, Any]:
+def delete_follow_up_task(task_id: int) -> dict[str, Any]:
     try:
-        return {"deleted": db.delete_follow_up_task(task_id)}
+        with reservations.lock:
+            if reservations.reservation(db, task_id):
+                raise HTTPException(409, "Cancel the booking before deleting the task.")
+            return {"deleted": db.delete_follow_up_task(task_id)}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1005,13 +1121,15 @@ async def list_tools() -> dict[str, Any]:
 @app.put("/tools/{tool_name}/enabled")
 async def set_tool_enabled(tool_name: str, update: ToolEnabledUpdate) -> dict[str, Any]:
     try:
+        tool_registry.get(tool_name)
+        db.set_setting(f"tool.enabled.{tool_name}", json.dumps(update.enabled))
         return tool_registry.set_enabled(tool_name, update.enabled)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post("/tools/{tool_name}/call")
-async def call_tool(tool_name: str, request: ToolCallRequest) -> dict[str, Any]:
+def call_tool(tool_name: str, request: ToolCallRequest) -> dict[str, Any]:
     try:
         return tool_registry.call(
             tool_name,

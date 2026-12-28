@@ -854,10 +854,14 @@ export function useAppData() {
     );
   }, []);
 
-  const createAgent = useCallback(async () => {
+  const createAgent = useCallback(async (name?: string, prompt?: string) => {
     await api.createAgent({
-      name: `Agent ${agents.length + 1}`,
-      system_prompt: defaultAgent.system_prompt,
+      name: `${name || "Agent"} ${agents.length + 1}`,
+      system_prompt: prompt ? [
+        defaultAgent.system_prompt.split("Default Agent Template")[0],
+        prompt,
+        "Introduce yourself as the business's AI assistant. Ask permission before transfers. Never ask for passwords or card details. Only report actions after a successful tool result. Bookings always require staff approval.",
+      ].join("\n") : defaultAgent.system_prompt,
     });
   }, [agents.length]);
 

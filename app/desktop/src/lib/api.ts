@@ -79,7 +79,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type Staff = { name: string; department: string; phone: string; start: string; end: string };
+export type Reservation = { event_id: string; start: string; end: string; calendar_id: string };
 export const api = {
+  setCallLimit: (minutes: number) => request<{ minutes: number }>("/call-limit", {
+    method: "PUT", body: JSON.stringify({minutes}),
+  }),
+  googleCalendar: () => request<{ id: string }>("/calendar/google"),
+  saveCalendar: (id: string, credentials: string) => request<{ id: string }>("/calendar/google", {
+    method: "PUT", body: JSON.stringify({ id, credentials }),
+  }),
+  reservation: (id: number) => request<{ booking: Reservation | null }>(`/reservations/${id}`),
+  manageBooking: (id: number, data: { version: string; start: string; end: string; cancel: boolean; sms: boolean }) =>
+    request<{ booking: Reservation | null; sms: string }>(`/reservations/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  staff: () => request<Staff[]>("/staff"),
+  saveStaff: (people: Staff[]) => request<Staff[]>("/staff", { method: "PUT", body: JSON.stringify(people) }),
   health: () => request<{ ok: boolean; runtime: RuntimeStatus }>("/health"),
   getConfig: () => request<PublicConfig>("/config"),
   saveConfig: (payload: {

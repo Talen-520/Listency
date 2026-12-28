@@ -3,3 +3,6 @@ pydantic>=2.8.0
 tzdata>=2025.2
 uvicorn[standard]>=0.30.0
 websockets>=16.0
+twilio>=9.0,<10
+google-auth[requests]>=2.38,<3
+cryptography>=44

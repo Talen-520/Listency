@@ -114,6 +114,15 @@ class Database:
         with self.open_connection() as connection:
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS reservations (
+                  task_id INTEGER PRIMARY KEY,
+                  start TEXT NOT NULL,
+                  end TEXT NOT NULL,
+                  event_id TEXT NOT NULL,
+                  calendar_id TEXT NOT NULL,
+                  remote_id TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS settings (
                   key TEXT PRIMARY KEY,
                   value TEXT NOT NULL,

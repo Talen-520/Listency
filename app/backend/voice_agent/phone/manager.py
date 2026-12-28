@@ -6,6 +6,7 @@ from typing import Any
 from voice_agent.config.env_store import EnvStore
 from voice_agent.core.business_hours import resolve_business_hours
 from voice_agent.core.remediation import phone_session_start_remediation, transfer_failure_remediation
+from voice_agent.phone.staff import resolve_number
 from voice_agent.core.session_manager import SessionManager
 from voice_agent.phone.base import PhoneConfigError, PhoneProviderAdapter, PhoneProvisionResult
 from voice_agent.phone.telnyx import TelnyxPhoneAdapter
@@ -196,6 +197,10 @@ class PhoneManager:
     ) -> None:
         if phone_call_id is None:
             return
+        with self.db.open_connection() as connection:
+            row = connection.execute("SELECT status FROM phone_calls WHERE id=?", (phone_call_id,)).fetchone()
+            if row and row["status"] in {"transferring", "transferred", "failed"}:
+                return
         self.db.update_phone_call_status(phone_call_id, status, ended_reason=ended_reason, error_message=error_message)
 
     async def transfer_for_session(self, session_id: str | None, target: str, reason: str = "") -> dict[str, Any]:
@@ -213,10 +218,18 @@ class PhoneManager:
         env = self.env_store.read()
         provider_key = str(phone_call.get("provider") or self._provider_key(env))
         provider_call_id = str(phone_call.get("provider_call_id") or "")
-        transfer_target = env.get("PHONE_TRANSFER_TARGET", "").strip() or target.strip()
+        transfer_target = ""
         try:
+            transfer_target = resolve_number(self.db, target, env.get("PHONE_TRANSFER_TARGET", ""))
+            if provider_key == "twilio":
+                base = self.tunnel_manager.status(env).public_base_url.rstrip("/")
+                if not base:
+                    raise PhoneConfigError("Phone connection unavailable.")
+                env = {**env, "DIAL_RESULT_URL": base + "/phone/twilio/dial-result"}
+                self.db.update_phone_call_status(int(phone_call["id"]), "transferring")
             result = await self._provider(provider_key).transfer_call(env, provider_call_id, transfer_target, reason)
         except Exception as exc:
+            self.db.update_phone_call_status(int(phone_call["id"]), "active")
             self.db.create_follow_up_task_once(
                 type="transfer_failed",
                 title="Call transfer failed",
@@ -232,8 +245,30 @@ class PhoneManager:
                 source_event="transfer_call_failed",
             )
             raise
-        self.db.update_phone_call_status(int(phone_call["id"]), "transferring")
-        return result
+        if provider_key != "twilio":
+            self.db.update_phone_call_status(int(phone_call["id"]), "transferring")
+        # Only send the transfer outcome back to the voice model.
+        return {"status": result["status"], "provider": provider_key}
+
+    def record_dial_result(self, sid: str, outcome: str) -> None:
+        if not sid:
+            return
+        with self.db.open_connection() as connection:
+            call = connection.execute(
+                "SELECT * FROM phone_calls WHERE provider='twilio' AND provider_call_id=? AND status='transferring' ORDER BY id DESC LIMIT 1",
+                (sid,),
+            ).fetchone()
+        if not call:
+            return
+        if outcome == "completed":
+            self.db.update_phone_call_status(call["id"], "transferred", ended_reason="transferred")
+            return
+        self.db.create_follow_up_task_once(
+            type="callback", title="Return unanswered transfer", priority="high",
+            summary=f"Transfer: {outcome}. Call the customer back.", caller_phone=call["from_number"],
+            session_id=call["session_id"], phone_call_id=call["id"], source_event="dial_result",
+        )
+        self.db.update_phone_call_status(call["id"], "failed", ended_reason="transfer_failed", error_message=outcome)
 
     def _provider_key(self, env: dict[str, str]) -> str:
         provider = (env.get("PHONE_PROVIDER") or "none").strip().lower()
@@ -256,6 +291,7 @@ class PhoneManager:
             "network_error": 0,
             "provider_error": 0,
             "timeout_5_minutes": 0,
+            "timeout": 0,
             "transferred": 0,
             "transferring": 0,
             "unknown": 0,
@@ -281,6 +317,7 @@ class PhoneManager:
             "network_error",
             "provider_error",
             "timeout_5_minutes",
+            "timeout",
         }:
             return ended_reason
         if status in {"completed", "failed"}:

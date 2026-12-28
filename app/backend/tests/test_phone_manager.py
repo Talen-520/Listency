@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from voice_agent.config.env_store import EnvStore
 from voice_agent.phone.base import PhoneConfigError, PhoneProvisionResult
 from voice_agent.phone.manager import PhoneManager
+from voice_agent.phone.staff import resolve_number
 from voice_agent.storage.database import Database
 from voice_agent.tunnel import TunnelStatus
 
@@ -70,6 +72,38 @@ def create_manager(root: Path, tunnel: TunnelStatus) -> tuple[PhoneManager, EnvS
 
 
 class PhoneManagerTest(unittest.IsolatedAsyncioTestCase):
+    def test_overnight_department_and_untrusted_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            db = Database(Path(root) / "db")
+            db.set_setting("business_hours", json.dumps({"timezone": "UTC"}))
+            db.set_setting("staff", json.dumps([
+                dict(name="Alex", department="Salon", start="22:00", end="06:00", phone="+15551234500")]))
+            night = datetime(2028, 1, 1, 1, tzinfo=UTC)
+            self.assertEqual(resolve_number(db, "salon", "", night), "+15551234500")
+            with self.assertRaises(PhoneConfigError):
+                resolve_number(db, "Alex", "", night.replace(hour=6))
+            with self.assertRaises(PhoneConfigError):
+                resolve_number(db, "+15555555555", "", night)
+
+    async def test_directory_and_unanswered_dial(self):
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as root:
+            manager, env, provider = create_manager(Path(root), TunnelStatus(
+                mode="automatic", status="running", public_base_url="https://phone.example"))
+            manager.db.set_setting("staff", json.dumps([
+                dict(name="Alex", department="Salon", start="00:00", end="00:00", phone="+15551234500")]))
+            provider.transfer_call = AsyncMock(return_value={"status": "transferring", "target": "+15551234500"})
+            pk = manager.db.create_phone_call("twilio", "CA1", "+15555551234", "+15555551235")
+            manager.db.attach_phone_session(pk, "s")
+            result = await manager.transfer_for_session("s", "alex")
+            self.assertNotIn("target", result)
+            self.assertEqual(provider.transfer_call.await_args.args[2], "+15551234500")
+            await manager.finish_phone_call(pk, status="completed")
+            for _ in range(2):
+                manager.record_dial_result("CA1", "no-answer")
+            self.assertEqual([t["caller_phone"] for t in manager.db.list_follow_up_tasks()], ["+15555551234"])
+            self.assertEqual(manager.db.get_phone_call_by_session("s")["ended_reason"], "transfer_failed")
+
     async def test_status_marks_reprovision_required_when_tunnel_url_changes(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             manager, _env, _provider = create_manager(
@@ -148,7 +182,7 @@ class PhoneManagerTest(unittest.IsolatedAsyncioTestCase):
             phone_call_id = manager.db.create_phone_call("twilio", "CA123", "+15550001111", "+15552223333")
             manager.db.attach_phone_session(phone_call_id, "session-1")
 
-            with self.assertRaises(AttributeError):
+            with self.assertRaises(PhoneConfigError):
                 await manager.transfer_for_session("session-1", "front desk", "caller asked for staff")
 
             tasks = manager.db.list_follow_up_tasks()

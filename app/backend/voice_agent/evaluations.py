@@ -5,6 +5,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -172,8 +173,8 @@ def _seed_common_business_context(db: Database) -> None:
                 {
                     "id": "slot-friday-7pm",
                     "label": "Friday 7 PM haircut",
-                    "start": "2026-07-03T19:00",
-                    "end": "2026-07-03T19:30",
+                    "start": f"{date.today() + timedelta(days=11-date.today().weekday())}T19:00",
+                    "end": f"{date.today() + timedelta(days=11-date.today().weekday())}T19:30",
                     "capacity": 1,
                 }
             ],

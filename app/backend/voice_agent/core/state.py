@@ -28,6 +28,7 @@ class EndReason(StrEnum):
     CALLER_HUNG_UP = "caller_hung_up"
     AGENT_HUNG_UP = "agent_hung_up"
     TIMEOUT_5_MINUTES = "timeout_5_minutes"
+    TIMEOUT = "timeout"
     PROVIDER_ERROR = "provider_error"
     NETWORK_ERROR = "network_error"
     BACKEND_SHUTDOWN = "backend_shutdown"

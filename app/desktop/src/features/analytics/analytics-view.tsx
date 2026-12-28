@@ -49,7 +49,7 @@ function outcomeTone(outcome: string): "green" | "red" | "yellow" | "neutral" {
   if (["backend_shutdown", "failed", "network_error", "provider_error", "unknown"].includes(outcome)) {
     return "red";
   }
-  if (["active", "timeout_5_minutes", "transferring"].includes(outcome)) {
+  if (["active", "timeout", "timeout_5_minutes", "transferring"].includes(outcome)) {
     return "yellow";
   }
   return "neutral";

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Check, Clipboard, Clock, FileText, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { BookingEditor } from "./booking-editor";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
@@ -33,7 +34,7 @@ export function InboxView({
   onInProgress: (id: number) => void;
   onOpenSession: (sessionId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState("open");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -134,10 +135,15 @@ export function InboxView({
               </SheetHeader>
               <div className="mt-6 flex-1 space-y-6 overflow-y-auto pr-1">
                 <section className="space-y-2">
-                  <div className="text-sm font-medium">{t("inbox.summary", "Summary")}</div>
+                  <div className="text-sm font-medium">
+                    {selectedTask.type === "booking_request"
+                      ? { en: "Original request", zh: "原始预约请求", ja: "当初の予約リクエスト" }[language]
+                      : t("inbox.summary", "Summary")}
+                  </div>
                   <p className="rounded-lg bg-muted p-4 text-sm leading-relaxed text-muted-foreground">{selectedTask.summary}</p>
                 </section>
 
+                {selectedTask.type === "booking_request" && <BookingEditor key={selectedTask.id} task={selectedTask} />}
                 <section className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoBlock label={t("inbox.caller", "Caller")} value={selectedTask.caller_name || t("inbox.guest", "Guest")} />
                   <InfoBlock label={t("inbox.phone", "Phone")} value={selectedTask.caller_phone || selectedPhoneCall?.from_number || "-"} />
@@ -175,7 +181,7 @@ export function InboxView({
                   </section>
                 )}
               </div>
-              <SheetFooter>
+              <SheetFooter className="grid grid-cols-2 pt-4">
                 {selectedTask.session_id && (
                   <Button variant="outline" onClick={() => handleOpenSession(selectedTask.session_id || "")}>
                     <FileText className="h-4 w-4" />

@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
 import { BadgeCheck, Bell, CheckCircle2, CircleAlert, CircleDashed, Download, ExternalLink, LifeBuoy, Loader2, PhoneCall, Play, PlugZap, RotateCcw, Square, Trash2 } from "lucide-react";
 
 import { Field } from "@/components/field";
@@ -12,6 +14,8 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { ApiKeyHelp } from "@/features/settings/api-key-help";
 import { AppUpdateCard } from "@/features/settings/app-update-card";
+import { StaffDirectory } from "./staff-directory";
+import { GoogleCalendar } from "./google-calendar";
 import { VoiceHelp } from "@/features/settings/voice-help";
 import type { AppUpdaterController } from "@/hooks/use-app-updater";
 import { formatMessage, translateStatus, useI18n } from "@/lib/i18n";
@@ -25,6 +29,26 @@ const GEMINI_API_KEYS_URL = "https://aistudio.google.com/app/api-keys?project=st
 const DEVELOPER_CONTACT_URL = "https://x.com/Momo_tao205";
 const LISTENCY_ISSUES_URL = "https://github.com/Talen-520/Listency/issues";
 const PROVIDER_DEFAULT_VOICE = "__provider_default__";
+
+function CallLimit() {
+  const { language, t } = useI18n();
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void api.health().then(r => setValue(String(r.runtime.session_limit_seconds / 60))).catch(e => toast.error(e.message));
+  }, []);
+  return <Field label={{ en: "Call limit for new sessions", zh: "新通话时长上限", ja: "新規通話の時間制限" }[language]}>
+    <Select value={value} disabled={!value || busy} onValueChange={v => {
+      setBusy(true);
+      void api.setCallLimit(Number(v)).then(() => setValue(v)).catch(e => toast.error(e.message)).finally(() => setBusy(false));
+    }}>
+      <SelectTrigger className="max-w-xs"><SelectValue /></SelectTrigger>
+      <SelectContent>{[1, 3, 5, 10, 15, 30, 60].map(count =>
+        <SelectItem key={count} value={String(count)}>{formatMessage(t("common.minutes"), {count})}</SelectItem>
+      )}</SelectContent>
+    </Select>
+  </Field>;
+}
 const PHONE_PROVIDER_LABELS: Record<string, string> = {
   telnyx: "Telnyx",
   twilio: "Twilio",
@@ -93,7 +117,7 @@ function phoneOutcomeTone(value: string): StatusTone {
   if (["provider_error", "network_error", "failed", "unknown"].includes(value)) {
     return "warning";
   }
-  if (["agent_hung_up", "caller_hung_up", "completed", "transferred", "timeout_5_minutes"].includes(value)) {
+  if (["agent_hung_up", "caller_hung_up", "completed", "transferred", "timeout", "timeout_5_minutes"].includes(value)) {
     return "ok";
   }
   return "neutral";
@@ -837,6 +861,7 @@ export function SettingsView({
         <p className="text-sm text-muted-foreground">{t("settings.runtimeDescription")}</p>
       </div>
       <Separator />
+      <CallLimit />
       <div className="grid gap-4 lg:grid-cols-2">
         <ProviderPanel
           active={providerChoice === "openai"}
@@ -911,6 +936,7 @@ export function SettingsView({
       <div className="pt-2">
         <h2 className="text-lg font-semibold">{t("calendar.title")}</h2>
         <p className="text-sm text-muted-foreground">{t("calendar.description")}</p>
+        <GoogleCalendar />
       </div>
       <Separator />
       <Card className="rounded-lg p-5">
@@ -1098,6 +1124,7 @@ export function SettingsView({
                     <Input type="password" placeholder={config.TWILIO_PHONE_NUMBER_SID || t("placeholder.optional")} value={twilioPhoneNumberSid} onChange={(event) => onTwilioPhoneNumberSidChange(event.target.value)} />
                   </Field>
                 </div>
+                <StaffDirectory />
                 <PhoneSetupGuide items={twilioTestChecklist} />
                 <TwilioDebuggerPanel
                   alerts={twilioDebuggerAlerts}

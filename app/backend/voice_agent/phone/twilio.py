@@ -41,7 +41,8 @@ class TwilioPhoneAdapter:
             raise PhoneConfigError("No active Twilio call id is available for transfer.")
         if not target:
             raise PhoneConfigError("Add a transfer target number in Settings.")
-        twiml = f"<Response><Dial>{xml.sax.saxutils.escape(target)}</Dial></Response>"
+        action = xml.sax.saxutils.quoteattr(env["DIAL_RESULT_URL"])
+        twiml = f'<Response><Dial action={action} method="POST" timeout="20">{xml.sax.saxutils.escape(target)}</Dial></Response>'
         await asyncio.to_thread(
             self._request,
             env,
@@ -70,12 +71,12 @@ class TwilioPhoneAdapter:
 
     def inbound_twiml(self, public_ws_url: str, call_sid: str = "", from_number: str = "", to_number: str = "") -> str:
         media_url = f"{public_ws_url.rstrip('/')}/phone/twilio/media"
-        attrs = f' url="{xml.sax.saxutils.escape(media_url)}"'
+        attrs = f' url={xml.sax.saxutils.quoteattr(media_url)}'
         parameters = []
         for name, value in (("callSid", call_sid), ("from", from_number), ("to", to_number)):
             if value:
                 parameters.append(
-                    f'<Parameter name="{xml.sax.saxutils.escape(name)}" value="{xml.sax.saxutils.escape(value)}" />'
+                    f'<Parameter name="{name}" value={xml.sax.saxutils.quoteattr(value)} />'
                 )
         parameter_xml = "".join(parameters)
         return f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream{attrs}>{parameter_xml}</Stream></Connect></Response>'

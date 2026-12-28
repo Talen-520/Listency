@@ -8,6 +8,7 @@ import re
 import urllib.error
 import urllib.request
 import wave
+from websockets.asyncio.client import connect
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from voice_agent.providers.base import ProviderConfigError, RealtimeProviderAdap
 
 DEFAULT_PREVIEW_TEXT = "Hello, this is your local voice assistant."
 GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
-OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
+OPENAI_TTS_MODEL = "gpt-realtime-2.1-mini"
 
 
 class VoicePreviewService:
@@ -51,7 +52,7 @@ class VoicePreviewService:
 
         preview_text = (text or DEFAULT_PREVIEW_TEXT).strip() or DEFAULT_PREVIEW_TEXT
         if provider == "openai":
-            audio = await asyncio.to_thread(self._generate_openai_preview, env, voice, preview_text)
+            audio = await self._generate_openai_preview(env, voice, preview_text)
         elif provider == "gemini":
             audio = await asyncio.to_thread(self._generate_gemini_preview, env, voice, preview_text)
         else:
@@ -87,23 +88,34 @@ class VoicePreviewService:
         if provider == "gemini" and not env.get("GEMINI_API_KEY"):
             raise ProviderConfigError("GEMINI_API_KEY is missing in .env")
 
-    def _generate_openai_preview(self, env: dict[str, str], voice: str, text: str) -> bytes:
-        payload = {
-            "model": OPENAI_TTS_MODEL,
-            "voice": voice,
-            "input": text,
-            "response_format": "wav",
+    async def _generate_openai_preview(self, env: dict[str, str], voice: str, text: str) -> bytes:
+        url = f"wss://api.openai.com/v1/realtime?model={OPENAI_TTS_MODEL}"
+        headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
+        response = {
+            "output_modalities": ["audio"],
+            "audio": {"output": {"voice": voice, "format": {"type": "audio/pcm", "rate": 24000}}},
+            "instructions": "Read this sentence aloud verbatim, without commentary: " + text,
+            "max_output_tokens": 512,
         }
-        request = urllib.request.Request(
-            "https://api.openai.com/v1/audio/speech",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {env['OPENAI_API_KEY']}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        return self._read_http_response(request)
+        pcm = bytearray()
+        try:
+            async with asyncio.timeout(30), connect(url, additional_headers=headers) as socket:
+                await socket.send(json.dumps({"type": "response.create", "response": response}))
+                async for raw in socket:
+                    event = json.loads(raw)
+                    if event["type"] == "response.output_audio.delta":
+                        pcm.extend(base64.b64decode(event["delta"], validate=True))
+                    elif event["type"] == "response.done":
+                        if pcm and event["response"]["status"] == "completed":
+                            return self._wav_bytes(bytes(pcm))
+                        break
+                    elif event["type"] == "error":
+                        raise ProviderConfigError(event.get("error", {}).get("message", "Voice preview failed"))
+        except ProviderConfigError:
+            raise
+        except Exception as exc:
+            raise ProviderConfigError("OpenAI voice preview failed. Check your key and connection.") from exc
+        raise ProviderConfigError("OpenAI voice preview did not complete.")
 
     def _generate_gemini_preview(self, env: dict[str, str], voice: str, text: str) -> bytes:
         payload = self._gemini_preview_payload(voice, text)

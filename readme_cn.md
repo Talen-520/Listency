@@ -80,6 +80,10 @@ Listency 可在 macOS 和 Windows 本地运行。API key、商家信息、转写
 - 支持 macOS 和 Windows 桌面应用体验
 - 支持通过自动安全隧道连接 Twilio 电话号码
 
+**开发版新增（v0.5.1 不包含）：** 首次配置引导、五种助手模板、实时麦克风波形、
+可调通话时长、按员工或部门转接，以及商家手动确认、改期和取消预约。可选接入
+Google 日历和 Twilio 短信。详见[配置说明](docs/PHONE_SETUP.md#staff-and-bookings)。
+
 ## 快速开始
 
 普通用户：
@@ -160,7 +164,8 @@ Listency 处于第一版 unsigned 公开发布阶段。推荐电话路径是 Twi
 - Sessions、transcripts、tool calls 和 phone records 保存在本地 SQLite。
 - 打包版本会把本地数据保存在操作系统的应用数据目录。
 - Business profile 文本和 prompts 默认保存在本地，只会在 active session 中发送给用户选择的 provider。
-- 自动电话设置只会通过公网隧道暴露 `/phone/*` webhook 路由；普通本地 API 不会从公网隧道访问。
+- 开发版公网隧道仅开放所选电话服务的回调和媒体流，并验证 Twilio 签名。
+- Google 日历服务账号密钥会以明文存入本地 SQLite，请妥善保管数据库和备份。员工姓名和部门可能作为指令发给 AI 服务。
 
 在 active session 中，provider API 仍可能接收音频、文本、prompt 和工具结果。使用真实客户数据前，请先阅读对应 provider 的数据政策。
 

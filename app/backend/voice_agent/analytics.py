@@ -21,6 +21,7 @@ OUTCOME_KEYS = [
     "network_error",
     "provider_error",
     "timeout_5_minutes",
+    "timeout",
     "transferred",
     "transferring",
     "unknown",
@@ -185,6 +186,7 @@ def _call_outcome(call: dict[str, Any]) -> str:
         "network_error",
         "provider_error",
         "timeout_5_minutes",
+        "timeout",
     }:
         return ended_reason
     if status in {"completed", "failed"}:

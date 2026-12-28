@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from voice_agent.calendar import AvailabilityRequest, BookingRequest, ManualCalendarAdapter
+from voice_agent.calendar.reservations import available_candidates, calendar_settings
 from voice_agent.tools.registry import ToolContext, ToolDefinition, ToolRegistry
 
 BOOKING_FIELD_REQUIREMENTS = {
@@ -286,13 +287,18 @@ def check_availability(payload: dict[str, Any], context: ToolContext) -> dict[st
         requested_time=str(payload.get("requested_time") or "").strip(),
         service=str(payload.get("service") or "").strip(),
         party_size=str(payload.get("party_size") or "").strip(),
-        limit=limit,
+        limit=10,
     )
     health = adapter.health()
     slots = [slot.to_dict() for slot in adapter.list_available_slots(request)]
+    try:
+        slots = available_candidates(context.db, slots)[:max(1, limit)]
+    except Exception:
+        return {"availability_status": "unavailable", "requires_staff_confirmation": True,
+                "slots": [], "message": "Calendar unavailable. Capture the request for staff review."}
     availability_status = "available" if slots else "not_configured" if not health["ready"] else "no_matching_slots"
     return {
-        "adapter": adapter.name,
+        "adapter": "google" if calendar_settings(context.db) else adapter.name,
         "adapter_health": health,
         "availability_status": availability_status,
         "slots": slots,

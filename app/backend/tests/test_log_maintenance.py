@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from voice_agent.storage.database import Database
@@ -130,7 +131,7 @@ class LogMaintenanceTest(unittest.TestCase):
     def test_existing_phone_call_table_gets_business_hours_columns(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             path = Path(tmp) / "test.sqlite3"
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection:
                 connection.execute(
                     """
                     CREATE TABLE phone_calls (
@@ -153,7 +154,7 @@ class LogMaintenanceTest(unittest.TestCase):
 
             Database(path)
 
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(phone_calls)").fetchall()}
 
             self.assertIn("business_hours_status", columns)

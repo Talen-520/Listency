@@ -45,6 +45,7 @@ export function useRealtimeTest({
 }) {
   const { t } = useI18n();
   const [micReady, setMicReady] = useState(false);
+  const [analyser,setAnalyser] = useState<AnalyserNode | null>(null);
   const [streamStatus, setStreamStatus] = useState("idle");
   const [liveEvents, setLiveEvents] = useState<string[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -75,6 +76,7 @@ export function useRealtimeTest({
     processorRef.current = null;
 
     sourceRef.current?.disconnect();
+    setAnalyser(null);
     sourceRef.current = null;
 
     silentGainRef.current?.disconnect();
@@ -287,6 +289,10 @@ export function useRealtimeTest({
       };
 
       source.connect(processor);
+      const meter = audioContext.createAnalyser();
+      meter.fftSize = 1024;
+      source.connect(meter);
+      setAnalyser(meter);
       processor.connect(silentGain);
       silentGain.connect(audioContext.destination);
       setStreamStatus("streaming");
@@ -323,6 +329,7 @@ export function useRealtimeTest({
   useEffect(() => cleanupLocalStream, [cleanupLocalStream]);
 
   return {
+    analyser,
     micReady,
     streamStatus,
     liveEvents,
