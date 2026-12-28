@@ -50,14 +50,24 @@ export function StaffDirectory() {
   const { language, t } = useI18n();
   const l = labels[language];
   const [staff, setStaff] = useState<Staff[]>();
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    void api
-      .staff()
-      .then(setStaff)
-      .catch((e) => toast.error(e.message));
-  }, []);
-  if (!staff) return null;
+  function loadDirectory() {
+    setFailed(false);
+    void api.staff().then(setStaff).catch(() => setFailed(true));
+  }
+  useEffect(loadDirectory, []);
+  if (!staff) {
+    return (
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold">{l[0]}</h2>
+        <p role="status" className="text-sm text-muted-foreground">
+          {t(failed ? "backend.unavailable" : "common.loading")}
+        </p>
+        {failed && <Button variant="outline" onClick={loadDirectory}>{t("action.refresh")}</Button>}
+      </div>
+    );
+  }
   async function save(rows: Staff[]) {
     const names = new Set(rows.map((row) => row.name.trim().toLowerCase()));
     if (
@@ -79,7 +89,7 @@ export function StaffDirectory() {
   }
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-3">
-      <legend className="text-sm font-medium">{l[0]}</legend>
+      <legend className="text-lg font-semibold">{l[0]}</legend>
       <p className="text-sm text-muted-foreground">{l[9]}</p>
       {staff.map((person, i) => (
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.2fr_auto_auto_auto] items-end" key={i}>

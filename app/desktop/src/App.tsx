@@ -11,7 +11,7 @@ import { SetupGuide } from "@/features/dashboard/setup-guide";
 import { EvaluationsView } from "@/features/evaluations/evaluations-view";
 import { InboxView } from "@/features/inbox/inbox-view";
 import { LogsView } from "@/features/logs/logs-view";
-import { SettingsView } from "@/features/settings/settings-view";
+import { SettingsView, type SettingsSection } from "@/features/settings/settings-view";
 import { TestCallView } from "@/features/test-call/test-call-view";
 import { ToolsView } from "@/features/tools/tools-view";
 import { VoiceView } from "@/features/voice/voice-view";
@@ -25,6 +25,7 @@ import { useI18n } from "@/lib/i18n";
 export function App() {
   const { t, language } = useI18n();
   const [view, setView] = useState<View>("dashboard");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const data = useAppData();
   const updater = useAppUpdater({ hasActiveSession: Boolean(data.activeSession) });
   const realtime = useRealtimeTest({
@@ -55,7 +56,10 @@ export function App() {
       duration: Infinity,
       action: {
         label: t("updates.viewUpdate"),
-        onClick: () => setView("settings"),
+        onClick: () => {
+          setSettingsSection("general");
+          setView("settings");
+        },
       },
       cancel: {
         label: t("updates.later"),
@@ -98,6 +102,8 @@ export function App() {
       case "settings":
         return (
           <SettingsView
+            section={settingsSection}
+            onSectionChange={setSettingsSection}
             config={data.config}
             phoneStatus={data.phoneStatus}
             twilioDebuggerAlerts={data.twilioDebuggerAlerts}
@@ -155,10 +161,11 @@ export function App() {
             onPreviewVoice={data.previewVoice}
             onRefreshTwilioDebugger={data.refreshTwilioDebugger}
             onDesktopNotificationsEnabledChange={data.setDesktopNotificationsEnabled}
-            onConnectPhone={() => data.runAction(data.connectPhone, t("toast.phoneConnected"))}
-            onStopPhoneConnection={() => data.runAction(data.stopPhoneConnection, t("toast.phoneConnectionStopped"))}
-            onSaveCalendarAvailability={() => void data.runAction(data.saveCalendarAvailability, t("calendar.saved"))}
-            onSave={() => void data.runAction(data.saveSettings, t("toast.envSaved"))}
+            onConnectPhone={() => data.runAction(data.connectPhone, t("toast.phoneConnected"), false)}
+            onStopPhoneConnection={() => data.runAction(data.stopPhoneConnection, t("toast.phoneConnectionStopped"), false)}
+            onSaveCalendarAvailability={() => void data.runAction(data.saveCalendarAvailability, t("calendar.saved"), false)}
+            onSave={() => void data.runAction(data.saveProviders, t("toast.envSaved"), false)}
+            onSavePhone={() => void data.runAction(data.savePhone, t("toast.envSaved"), false)}
             onPruneLogs={() => void data.runAction(data.pruneOldLogs, t("toast.oldLogsCleaned"))}
             onClearLogs={() => void data.runAction(data.clearLogs, t("toast.logsCleared"))}
             onDownloadDiagnostics={() => void data.runAction(data.downloadDiagnostics, t("toast.diagnosticsDownloaded", "Diagnostics downloaded"))}
@@ -287,7 +294,10 @@ export function App() {
       {view === "dashboard" && data.backendHealth.available && (
         <SetupGuide checks={data.readinessChecks} connected={data.phoneStatus.configured}
           tested={data.sessions.some(s => s.mode === "test_call" && Boolean(s.ended_at) && !s.error_message)}
-          navigate={setView} />
+          navigate={(target, section) => {
+            if (section) setSettingsSection(section);
+            setView(target);
+          }} />
       )}
       {renderView()}
     </AppShell>

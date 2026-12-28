@@ -326,8 +326,17 @@ async def get_config() -> dict[str, Any]:
     return env_store.read_public()
 
 
+@app.patch("/config")
+async def patch_config(update: EnvUpdate) -> dict[str, Any]:
+    return _write_config(update, partial=True)
+
+
 @app.put("/config")
 async def save_config(update: EnvUpdate) -> dict[str, Any]:
+    return _write_config(update, partial=False)
+
+
+def _write_config(update: EnvUpdate, *, partial: bool) -> dict[str, Any]:
     updates = {
         "OPENAI_REALTIME_MODEL": update.openai_realtime_model,
         "GEMINI_LIVE_MODEL": update.gemini_live_model,
@@ -359,6 +368,8 @@ async def save_config(update: EnvUpdate) -> dict[str, Any]:
         updates["TWILIO_PHONE_NUMBER_SID"] = update.twilio_phone_number_sid
     if update.telnyx_api_key:
         updates["TELNYX_API_KEY"] = update.telnyx_api_key
+    if partial:
+        updates = {key: value for key, value in updates.items() if key.lower() in update.model_fields_set}
     env_store.write(updates)
     return env_store.read_public()
 

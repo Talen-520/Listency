@@ -39,7 +39,7 @@ export function SetupGuide({
   checks: ReadinessCheck[];
   tested: boolean;
   connected: boolean;
-  navigate: (v: View) => void;
+  navigate: (v: View, section?: "providers" | "phone") => void;
 }) {
   const { language } = useI18n();
   const l = labels[language];
@@ -70,7 +70,8 @@ export function SetupGuide({
       </div>
       <div className="flex flex-wrap gap-2">
         {steps.map(([id, view], i) => (
-          <Button key={id} variant={next === i ? "default" : "outline"} size="sm" onClick={() => navigate(view)}>
+          <Button key={id} variant={next === i ? "default" : "outline"} size="sm"
+            onClick={() => navigate(view, id === "provider" ? "providers" : id === "phone" ? "phone" : undefined)}>
             {ready[i] ? <CheckCircle2 /> : next === i ? <ArrowRight /> : <Circle />}
             {l[i + 1]}
           </Button>

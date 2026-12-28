@@ -798,11 +798,11 @@ export function useAppData() {
   }, [backendHealth.available, syncFollowUpTasks]);
 
   const runAction = useCallback(
-    async (action: () => Promise<unknown>, message: string) => {
+    async (action: () => Promise<unknown>, message: string, refresh = true) => {
       try {
         await action();
         toast.success(message);
-        await loadAll();
+        if (refresh) await loadAll();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("toast.actionFailed", "Action failed"));
       }
@@ -882,8 +882,8 @@ export function useAppData() {
     await api.deleteAgent(agentId);
   }, []);
 
-  const saveSettings = useCallback(async () => {
-    await api.saveConfig({
+  const saveProviders = useCallback(async () => {
+    const saved = await api.saveConfig({
       openai_api_key: openAiKey,
       gemini_api_key: geminiKey,
       openai_realtime_model: openAiModel,
@@ -893,6 +893,15 @@ export function useAppData() {
       openai_default_voice: openAiVoice,
       gemini_default_voice: geminiVoice,
       default_voice: providerChoice === "gemini" ? geminiVoice : openAiVoice,
+    });
+    setConfig(saved);
+    setOpenAiKey("");
+    setGeminiKey("");
+    setProviders((await api.providers()).providers);
+  }, [geminiKey, geminiModel, geminiVoice, openAiKey, openAiMock, openAiModel, openAiVoice, providerChoice]);
+
+  const savePhone = useCallback(async () => {
+    const saved = await api.saveConfig({
       phone_provider: phoneProvider,
       phone_connection_mode: phoneConnectionMode,
       phone_public_base_url: phonePublicBaseUrl,
@@ -908,27 +917,19 @@ export function useAppData() {
       telnyx_application_name: telnyxApplicationName,
       telnyx_phone_number: telnyxPhoneNumber,
     });
-    setOpenAiKey("");
-    setGeminiKey("");
+    setConfig(saved);
     setTwilioAccountSid("");
     setTwilioAuthToken("");
     setTwilioPhoneNumberSid("");
     setTelnyxApiKey("");
+    setPhoneStatus(await api.phoneStatus());
   }, [
     cloudflaredBin,
-    geminiKey,
-    geminiModel,
-    geminiVoice,
-    openAiKey,
-    openAiMock,
-    openAiModel,
-    openAiVoice,
     phoneConnectionMode,
     phoneProvider,
     phonePublicBaseUrl,
     phoneRealtimeProvider,
     phoneTransferTarget,
-    providerChoice,
     telnyxApiKey,
     telnyxApplicationName,
     telnyxCallControlAppId,
@@ -940,10 +941,10 @@ export function useAppData() {
   ]);
 
   const connectPhone = useCallback(async () => {
-    await saveSettings();
+    await savePhone();
     const connected = await api.connectPhone();
     setPhoneStatus(connected.phone);
-  }, [saveSettings]);
+  }, [savePhone]);
 
   const stopPhoneConnection = useCallback(async () => {
     const stopped = await api.stopPhoneConnection();
@@ -1118,7 +1119,8 @@ export function useAppData() {
     saveAgent,
     selectAgent,
     deleteAgent,
-    saveSettings,
+    saveProviders,
+    savePhone,
     connectPhone,
     stopPhoneConnection,
     refreshTwilioDebugger,

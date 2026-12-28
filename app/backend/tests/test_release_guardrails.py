@@ -9,11 +9,28 @@ from starlette.requests import Request
 from twilio.request_validator import RequestValidator
 
 from voice_agent import main
+from voice_agent.config.env_store import EnvStore
 from voice_agent.storage.database import Database
 from voice_agent.core.voice_preview import VoicePreviewService
 
 
 class ReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_settings_section_saves_leave_other_fields_untouched(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = EnvStore(Path(root) / ".env", Path(root) / ".env.example")
+            store.write({"TWILIO_AUTH_TOKEN": "existing", "PHONE_PROVIDER": "twilio",
+                         "PHONE_TRANSFER_TARGET": "+15551234567", "OPENAI_API_KEY": "keep"})
+            with patch.object(main, "env_store", store):
+                await main.patch_config(main.EnvUpdate(default_realtime_provider="gemini", openai_api_key=""))
+                self.assertEqual(store.read()["PHONE_PROVIDER"], "twilio")
+                self.assertEqual(store.read()["PHONE_TRANSFER_TARGET"], "+15551234567")
+                await main.patch_config(main.EnvUpdate(phone_provider="none", phone_transfer_target="", twilio_auth_token=""))
+                saved = store.read()
+                self.assertEqual(saved["DEFAULT_REALTIME_PROVIDER"], "gemini")
+                self.assertEqual(saved["OPENAI_API_KEY"], "keep")
+                self.assertEqual(saved["TWILIO_AUTH_TOKEN"], "existing")
+                self.assertEqual(saved["PHONE_TRANSFER_TARGET"], "")
+
     async def test_public_routes(self):
         path = "/phone/twilio/inbound"
         base = "https://phone.example"

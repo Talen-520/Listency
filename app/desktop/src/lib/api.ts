@@ -106,6 +106,7 @@ export const api = {
     openai_default_voice: string;
     gemini_default_voice: string;
     default_voice: string;
+  } | {
     phone_provider: string;
     phone_connection_mode: string;
     phone_public_base_url: string;
@@ -122,7 +123,7 @@ export const api = {
     telnyx_phone_number: string;
   }) =>
     request<PublicConfig>("/config", {
-      method: "PUT",
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   providers: () => request<{ providers: ProviderInfo[] }>("/providers"),

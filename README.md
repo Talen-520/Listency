@@ -84,6 +84,9 @@ Listency runs locally on macOS and Windows. API keys, business information, tran
 live microphone waveform, adjustable call limits, staff routing and owner-approved
 bookings with optional Google Calendar and Twilio SMS. See the
 [setup guide](docs/PHONE_SETUP.md#staff-and-bookings) before connecting services.
+In the development build, save API keys and models under **Settings > AI Providers**
+and phone credentials under **Settings > Phone**. Each section saves separately.
+Call limits and app updates are under **General**.
 
 ## Quick Start
 

@@ -51,7 +51,7 @@ up to 60). Longer calls can increase provider usage.
 
 ### Staff transfers
 
-1. Configure business hours and timezone. In Settings, add each staff member's
+1. Configure business hours and timezone. In **Settings > Staff**, add each staff member's
    unique name, department, international number (including +) and daily shift.
    A shift can cross midnight. Equal start and end times cover the full day.
 2. Enable `transfer_call`. The app checks names first, then picks the first
@@ -65,7 +65,7 @@ up to 60). Longer calls can increase provider usage.
 
 ### Owner-approved bookings
 
-1. Enter dated candidate slots in Calendar Availability. The assistant can
+1. Enter dated candidate slots in **Settings > Calendar**. The assistant can
    suggest slots and take requests. It cannot confirm a reservation by itself.
 2. For optional Google conflict checks, enable the Google Calendar API in a
    Google Cloud project. Create a dedicated [service account](https://developers.google.com/identity/protocols/oauth2/service-account)

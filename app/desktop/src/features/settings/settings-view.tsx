@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiKeyHelp } from "@/features/settings/api-key-help";
 import { AppUpdateCard } from "@/features/settings/app-update-card";
 import { StaffDirectory } from "./staff-directory";
@@ -29,6 +30,26 @@ const GEMINI_API_KEYS_URL = "https://aistudio.google.com/app/api-keys?project=st
 const DEVELOPER_CONTACT_URL = "https://x.com/Momo_tao205";
 const LISTENCY_ISSUES_URL = "https://github.com/Talen-520/Listency/issues";
 const PROVIDER_DEFAULT_VOICE = "__provider_default__";
+
+const sections = {
+  general: "settings.general",
+  providers: "settings.providers",
+  phone: "settings.phone",
+  staff: "settings.staff",
+  calendar: "settings.calendar",
+  notifications: "settings.notificationsTitle",
+  advanced: "common.advanced",
+} as const;
+export type SettingsSection = keyof typeof sections;
+
+// Keep draft inputs (including file selections) mounted when switching sections.
+function SettingsPanel({ section, children }: { section: SettingsSection; children: ReactNode }) {
+  return (
+    <TabsContent value={section} forceMount className="mt-6 min-w-0 space-y-6 data-[state=inactive]:hidden">
+      {children}
+    </TabsContent>
+  );
+}
 
 function CallLimit() {
   const { language, t } = useI18n();
@@ -502,6 +523,9 @@ function twilioChecklist({
 }
 
 export function SettingsView({
+  section,
+  onSectionChange,
+  onSavePhone,
   config,
   phoneStatus,
   twilioDebuggerAlerts,
@@ -569,6 +593,9 @@ export function SettingsView({
   hasActiveSession,
   updater,
 }: {
+  section: SettingsSection;
+  onSectionChange: (section: SettingsSection) => void;
+  onSavePhone: () => void;
   config: PublicConfig;
   phoneStatus: PhoneStatus;
   twilioDebuggerAlerts: TwilioDebuggerAlert[];
@@ -810,495 +837,532 @@ export function SettingsView({
   }
 
   return (
-    <div className="space-y-6">
-      {/* API Keys Section */}
-      <div>
-        <h2 className="text-lg font-semibold">{t("settings.apiKeys")}</h2>
-        <p className="text-sm text-muted-foreground">{t("settings.apiKeysDescription")}</p>
-        <p className="mt-1 truncate text-xs text-muted-foreground">{config.env_path || ".env"}</p>
-      </div>
-      <Separator />
-      <div className="grid gap-6 md:grid-cols-2">
-        <Field
-          label={t("settings.openAiKey")}
-          action={
-            <ApiKeyHelp
-              provider="OpenAI"
-              href={OPENAI_API_KEYS_URL}
-              description={t("settings.openAiHelp")}
-            />
-          }
-        >
-          <InlineSaveInput
-            placeholder={config.OPENAI_API_KEY || "sk-..."}
-            value={openAiKey}
-            onChange={onOpenAiKeyChange}
-            onSave={onSave}
-          />
-        </Field>
-        <Field
-          label={t("settings.geminiKey")}
-          action={
-            <ApiKeyHelp
-              provider="Gemini"
-              href={GEMINI_API_KEYS_URL}
-              description={t("settings.geminiHelp")}
-            />
-          }
-        >
-          <InlineSaveInput
-            placeholder={config.GEMINI_API_KEY || "AIza..."}
-            value={geminiKey}
-            onChange={onGeminiKeyChange}
-            onSave={onSave}
-          />
-        </Field>
-      </div>
+    <Tabs value={section} onValueChange={(value) => onSectionChange(value as SettingsSection)}>
+      <TabsList aria-label={t("settings.title")} className="hidden h-auto w-full justify-start bg-transparent p-0 xl:flex">
+        {Object.entries(sections).map(([value, label]) => (
+          <TabsTrigger key={value} value={value}
+            className="rounded-full px-4 py-2 hover:text-foreground data-[state=active]:bg-muted data-[state=active]:shadow-none">
+            {t(label)}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <Select value={section} onValueChange={(value) => onSectionChange(value as SettingsSection)}>
+        <SelectTrigger className="xl:hidden" aria-label={t("settings.title")}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {Object.entries(sections).map(([value, label]) => (
+            <SelectItem key={value} value={value}>{t(label)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
 
-      {/* Runtime Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("common.runtime")}</h2>
-        <p className="text-sm text-muted-foreground">{t("settings.runtimeDescription")}</p>
-      </div>
-      <Separator />
-      <CallLimit />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <ProviderPanel
-          active={providerChoice === "openai"}
-          description={t("settings.providerOpenAiDescription")}
-          provider="openai"
-          title="OpenAI Realtime"
-          onSelect={() => onProviderChoiceChange("openai")}
-        >
-          <Field label={t("common.model")}>
-            <Input value={openAiModel} onChange={(event) => onOpenAiModelChange(event.target.value)} placeholder={DEFAULT_OPENAI_REALTIME_MODEL} />
-          </Field>
-          <Field label={t("common.voice")} action={<VoiceHelp />}>
-            <VoiceSelect
-              cachedVoices={cachedOpenAiVoices}
-              onPreview={() => handlePreviewVoice("openai", openAiVoice)}
-              onValueChange={onOpenAiVoiceChange}
-              options={openAiVoiceOptions}
-              previewing={previewingVoice === `openai:${openAiVoice}`}
-              provider="openai"
-              value={openAiVoice}
+      <SettingsPanel section="providers">
+        {/* API Keys Section */}
+        <div>
+          <h2 className="text-lg font-semibold">{t("settings.apiKeys")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.apiKeysDescription")}</p>
+          <p className="mt-1 truncate text-xs text-muted-foreground">{config.env_path || ".env"}</p>
+        </div>
+        <Separator />
+        <div className="grid gap-6 md:grid-cols-2">
+          <Field
+            label={t("settings.openAiKey")}
+            action={
+              <ApiKeyHelp
+                provider="OpenAI"
+                href={OPENAI_API_KEYS_URL}
+                description={t("settings.openAiHelp")}
+              />
+            }
+          >
+            <InlineSaveInput
+              placeholder={config.OPENAI_API_KEY || "sk-..."}
+              value={openAiKey}
+              onChange={onOpenAiKeyChange}
+              onSave={onSave}
             />
           </Field>
-          <Field label={t("settings.mockMode")}>
-            <Select value={openAiMock} onValueChange={onOpenAiMockChange}>
-              <SelectTrigger>
-                <SelectValue placeholder={t("settings.mockModePlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="false">{t("status.off")}</SelectItem>
-                <SelectItem value="true">{t("status.on")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-        </ProviderPanel>
-
-        <ProviderPanel
-          active={providerChoice === "gemini"}
-          description={t("settings.providerGeminiDescription")}
-          provider="gemini"
-          title="Gemini Live"
-          onSelect={() => onProviderChoiceChange("gemini")}
-        >
-          <Field label={t("common.model")}>
-            <Select value={geminiModel} onValueChange={onGeminiModelChange}>
-              <SelectTrigger>
-                <SelectValue placeholder={t("settings.selectGeminiModel", "Select Gemini Live model")} />
-              </SelectTrigger>
-              <SelectContent>
-                {geminiLiveModelOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label={t("common.voice")} action={<VoiceHelp />}>
-            <VoiceSelect
-              cachedVoices={cachedGeminiVoices}
-              onPreview={() => handlePreviewVoice("gemini", geminiVoice)}
-              onValueChange={onGeminiVoiceChange}
-              options={geminiVoiceOptions}
-              previewing={previewingVoice === `gemini:${geminiVoice}`}
-              provider="gemini"
-              value={geminiVoice}
+          <Field
+            label={t("settings.geminiKey")}
+            action={
+              <ApiKeyHelp
+                provider="Gemini"
+                href={GEMINI_API_KEYS_URL}
+                description={t("settings.geminiHelp")}
+              />
+            }
+          >
+            <InlineSaveInput
+              placeholder={config.GEMINI_API_KEY || "AIza..."}
+              value={geminiKey}
+              onChange={onGeminiKeyChange}
+              onSave={onSave}
             />
           </Field>
-        </ProviderPanel>
-      </div>
+        </div>
 
-      {/* Calendar Availability Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("calendar.title")}</h2>
-        <p className="text-sm text-muted-foreground">{t("calendar.description")}</p>
-        <GoogleCalendar />
-      </div>
-      <Separator />
-      <Card className="rounded-lg p-5">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold">{t("calendar.manualSlots")}</h3>
-              <p className="text-sm text-muted-foreground">{t("calendar.helper")}</p>
+        {/* Runtime Section */}
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("common.runtime")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.runtimeDescription")}</p>
+        </div>
+        <Separator />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <ProviderPanel
+            active={providerChoice === "openai"}
+            description={t("settings.providerOpenAiDescription")}
+            provider="openai"
+            title="OpenAI Realtime"
+            onSelect={() => onProviderChoiceChange("openai")}
+          >
+            <Field label={t("common.model")}>
+              <Input value={openAiModel} onChange={(event) => onOpenAiModelChange(event.target.value)} placeholder={DEFAULT_OPENAI_REALTIME_MODEL} />
+            </Field>
+            <Field label={t("common.voice")} action={<VoiceHelp />}>
+              <VoiceSelect
+                cachedVoices={cachedOpenAiVoices}
+                onPreview={() => handlePreviewVoice("openai", openAiVoice)}
+                onValueChange={onOpenAiVoiceChange}
+                options={openAiVoiceOptions}
+                previewing={previewingVoice === `openai:${openAiVoice}`}
+                provider="openai"
+                value={openAiVoice}
+              />
+            </Field>
+            <Field label={t("settings.mockMode")}>
+              <Select value={openAiMock} onValueChange={onOpenAiMockChange}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("settings.mockModePlaceholder")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="false">{t("status.off")}</SelectItem>
+                  <SelectItem value="true">{t("status.on")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          </ProviderPanel>
+
+          <ProviderPanel
+            active={providerChoice === "gemini"}
+            description={t("settings.providerGeminiDescription")}
+            provider="gemini"
+            title="Gemini Live"
+            onSelect={() => onProviderChoiceChange("gemini")}
+          >
+            <Field label={t("common.model")}>
+              <Select value={geminiModel} onValueChange={onGeminiModelChange}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("settings.selectGeminiModel", "Select Gemini Live model")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {geminiLiveModelOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label={t("common.voice")} action={<VoiceHelp />}>
+              <VoiceSelect
+                cachedVoices={cachedGeminiVoices}
+                onPreview={() => handlePreviewVoice("gemini", geminiVoice)}
+                onValueChange={onGeminiVoiceChange}
+                options={geminiVoiceOptions}
+                previewing={previewingVoice === `gemini:${geminiVoice}`}
+                provider="gemini"
+                value={geminiVoice}
+              />
+            </Field>
+          </ProviderPanel>
+        </div>
+
+        <div className="flex justify-end">
+          <Button onClick={onSave}>{t("action.save")}</Button>
+        </div>
+      </SettingsPanel>
+
+      <SettingsPanel section="staff">
+        <StaffDirectory />
+      </SettingsPanel>
+
+      <SettingsPanel section="calendar">
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("calendar.title")}</h2>
+          <p className="text-sm text-muted-foreground">{t("calendar.description")}</p>
+          <GoogleCalendar />
+        </div>
+        <Separator />
+        <Card className="rounded-lg p-5">
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold">{t("calendar.manualSlots")}</h3>
+                <p className="text-sm text-muted-foreground">{t("calendar.helper")}</p>
+              </div>
+              <Badge variant="secondary">{t("calendar.manualAdapter")}</Badge>
             </div>
-            <Badge variant="secondary">{t("calendar.manualAdapter")}</Badge>
+
+            {calendarAvailability.slots.length === 0 ? (
+              <div className="rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">{t("calendar.empty")}</div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {calendarAvailability.slots.map((slot, index) => (
+                  <div key={slot.id} className="rounded-lg bg-muted/40 p-4">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <p className="text-sm font-medium">{formatMessage(t("calendar.slotTitle"), { number: index + 1 })}</p>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => removeCalendarSlot(slot.id)}>
+                        <Trash2 className="h-4 w-4" />
+                        {t("action.delete")}
+                      </Button>
+                    </div>
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                      <Field label={t("calendar.label")}>
+                        <Input
+                          value={slot.label}
+                          placeholder={t("calendar.labelPlaceholder")}
+                          onChange={(event) => updateCalendarSlot(slot.id, { label: event.target.value })}
+                        />
+                      </Field>
+                      <Field label={t("calendar.start")}>
+                        <Input
+                          type="datetime-local"
+                          value={slot.start}
+                          onChange={(event) => updateCalendarSlot(slot.id, { start: event.target.value })}
+                        />
+                      </Field>
+                      <Field label={t("calendar.end")}>
+                        <Input
+                          type="datetime-local"
+                          value={slot.end}
+                          onChange={(event) => updateCalendarSlot(slot.id, { end: event.target.value })}
+                        />
+                      </Field>
+                      <Field label={t("calendar.capacity")}>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={slot.capacity ?? ""}
+                          placeholder={t("placeholder.optional")}
+                          onChange={(event) => updateCalendarSlotCapacity(slot.id, event.target.value)}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={addCalendarSlot}>
+                {t("calendar.addSlot")}
+              </Button>
+              <Button type="button" onClick={onSaveCalendarAvailability}>
+                {t("calendar.save")}
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </SettingsPanel>
+
+      <SettingsPanel section="phone">
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("phone.title")}</h2>
+          <p className="text-sm text-muted-foreground">{t("phone.connectDescription")}</p>
+        </div>
+        <Separator />
+        <div className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-3">
+            <PhoneProviderCard
+              active={phoneProvider === "none"}
+              title={t("status.off")}
+              description={t("phone.descriptionOff")}
+              onSelect={() => onPhoneProviderChange("none")}
+            />
+            <PhoneProviderCard
+              active={phoneProvider === "twilio"}
+              title="Twilio"
+              description={t("phone.descriptionTwilio")}
+              onSelect={() => onPhoneProviderChange("twilio")}
+            />
+            <PhoneProviderCard
+              active={phoneProvider === "telnyx"}
+              title="Telnyx"
+              description={t("phone.descriptionTelnyx")}
+              onSelect={() => onPhoneProviderChange("telnyx")}
+            />
           </div>
 
-          {calendarAvailability.slots.length === 0 ? (
-            <div className="rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">{t("calendar.empty")}</div>
-          ) : (
-            <div className="flex flex-col gap-4">
-              {calendarAvailability.slots.map((slot, index) => (
-                <div key={slot.id} className="rounded-lg bg-muted/40 p-4">
-                  <div className="mb-4 flex items-center justify-between gap-3">
-                    <p className="text-sm font-medium">{formatMessage(t("calendar.slotTitle"), { number: index + 1 })}</p>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => removeCalendarSlot(slot.id)}>
-                      <Trash2 className="h-4 w-4" />
-                      {t("action.delete")}
-                    </Button>
-                  </div>
-                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                    <Field label={t("calendar.label")}>
-                      <Input
-                        value={slot.label}
-                        placeholder={t("calendar.labelPlaceholder")}
-                        onChange={(event) => updateCalendarSlot(slot.id, { label: event.target.value })}
-                      />
-                    </Field>
-                    <Field label={t("calendar.start")}>
-                      <Input
-                        type="datetime-local"
-                        value={slot.start}
-                        onChange={(event) => updateCalendarSlot(slot.id, { start: event.target.value })}
-                      />
-                    </Field>
-                    <Field label={t("calendar.end")}>
-                      <Input
-                        type="datetime-local"
-                        value={slot.end}
-                        onChange={(event) => updateCalendarSlot(slot.id, { end: event.target.value })}
-                      />
-                    </Field>
-                    <Field label={t("calendar.capacity")}>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={slot.capacity ?? ""}
-                        placeholder={t("placeholder.optional")}
-                        onChange={(event) => updateCalendarSlotCapacity(slot.id, event.target.value)}
-                      />
-                    </Field>
-                  </div>
-                </div>
-              ))}
+          {phoneUnsaved && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <UnsavedPhoneSettingsNotice />
+              <Button disabled={phoneActionBusy} onClick={onSavePhone}>{t("action.save")}</Button>
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={addCalendarSlot}>
-              {t("calendar.addSlot")}
-            </Button>
-            <Button type="button" onClick={onSaveCalendarAvailability}>
-              {t("calendar.save")}
-            </Button>
-          </div>
-        </div>
-      </Card>
-
-      {/* Phone Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("phone.title")}</h2>
-        <p className="text-sm text-muted-foreground">{t("phone.connectDescription")}</p>
-      </div>
-      <Separator />
-      <div className="space-y-4">
-        <div className="grid gap-4 lg:grid-cols-3">
-          <PhoneProviderCard
-            active={phoneProvider === "none"}
-            title={t("status.off")}
-            description={t("phone.descriptionOff")}
-            onSelect={() => onPhoneProviderChange("none")}
-          />
-          <PhoneProviderCard
-            active={phoneProvider === "twilio"}
-            title="Twilio"
-            description={t("phone.descriptionTwilio")}
-            onSelect={() => onPhoneProviderChange("twilio")}
-          />
-          <PhoneProviderCard
-            active={phoneProvider === "telnyx"}
-            title="Telnyx"
-            description={t("phone.descriptionTelnyx")}
-            onSelect={() => onPhoneProviderChange("telnyx")}
-          />
-        </div>
-
-        {phoneUnsaved && <UnsavedPhoneSettingsNotice />}
-
-        {phoneProvider !== "none" && (
-          <Card className="space-y-5 rounded-lg p-5">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div className="space-y-1">
-                <h3 className="text-base font-semibold">{t("phone.phoneConnection")}</h3>
-                <p className="text-sm text-muted-foreground">
-                  {t("phone.automaticDetail")}
-                </p>
+          {phoneProvider !== "none" && (
+            <Card className="space-y-5 rounded-lg p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold">{t("phone.phoneConnection")}</h3>
+                  <p className="text-sm text-muted-foreground">
+                    {t("phone.automaticDetail")}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant={canStopPhoneConnection ? "outline" : "default"}
+                    disabled={!canTogglePhoneConnection}
+                    onClick={handleTogglePhoneConnection}
+                  >
+                    <PhoneConnectionToggleIcon
+                      className={cn(
+                        "h-4 w-4",
+                        phoneActionBusy && "animate-spin",
+                        canStopPhoneConnection && !phoneActionBusy && "fill-current stroke-current",
+                      )}
+                    />
+                    {phoneConnectionToggleLabel}
+                  </Button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant={canStopPhoneConnection ? "outline" : "default"}
-                  disabled={!canTogglePhoneConnection}
-                  onClick={handleTogglePhoneConnection}
-                >
-                  <PhoneConnectionToggleIcon
-                    className={cn(
-                      "h-4 w-4",
-                      phoneActionBusy && "animate-spin",
-                      canStopPhoneConnection && !phoneActionBusy && "fill-current stroke-current",
-                    )}
+
+              {notice && <PhoneNotice notice={notice} />}
+
+              <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
+                <StatusTile label={t("common.provider")} value={providerLabel(phoneProvider, t)} tone={phoneProvider === "none" ? "neutral" : "ok"} />
+                <StatusTile label={t("common.connection")} value={connectionLabel(phoneConnectionStatus, t)} tone={connectionTone(phoneConnectionStatus)} />
+                <StatusTile label={t("phone.inboundCalls")} value={selectedPhoneProviderConfigured ? t("phone.ready") : t("phone.notConnected")} tone={selectedPhoneProviderConfigured ? "ok" : "warning"} />
+                <StatusTile label={t("phone.latestCall")} value={phoneOutcomeLabel(phoneStatus.last_call_outcome, t)} tone={phoneOutcomeTone(phoneStatus.last_call_outcome)} />
+                <StatusTile label={t("phone.recentCalls")} value={recentCallSummaryValue(phoneStatus, t)} tone={recentCallSummaryTone(phoneStatus)} />
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label={t("phone.connectionMode")}>
+                  <Select value={phoneConnectionMode} onValueChange={onPhoneConnectionModeChange}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={t("phone.connectionModePlaceholder")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="automatic">{t("phone.automatic")}</SelectItem>
+                      <SelectItem value="manual">{t("phone.advancedCustomUrl")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label={t("phone.aiProvider")}>
+                  <Select value={phoneRealtimeProvider || "default"} onValueChange={(next) => onPhoneRealtimeProviderChange(next === "default" ? "" : next)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={t("phone.useRuntimeDefault", "Use runtime default")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="default">{t("phone.useRuntimeDefault", "Use Runtime Default")}</SelectItem>
+                      <SelectItem value="openai">OpenAI Realtime</SelectItem>
+                      <SelectItem value="gemini">Gemini Live</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+
+              <Field label={t("phone.transferTarget")}>
+                <Input placeholder="+15551234567" value={phoneTransferTarget} onChange={(event) => onPhoneTransferTargetChange(event.target.value)} />
+              </Field>
+
+              {phoneProvider === "twilio" && (
+                <>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <Field label={t("phone.accountSid")}>
+                      <Input type="password" placeholder={config.TWILIO_ACCOUNT_SID || "AC..."} value={twilioAccountSid} onChange={(event) => onTwilioAccountSidChange(event.target.value)} />
+                    </Field>
+                    <Field label={t("phone.authToken")}>
+                      <Input type="password" placeholder={config.TWILIO_AUTH_TOKEN || t("placeholder.authToken")} value={twilioAuthToken} onChange={(event) => onTwilioAuthTokenChange(event.target.value)} />
+                    </Field>
+                    <Field label={t("phone.number")}>
+                      <Input placeholder="+15551234567" value={twilioPhoneNumber} onChange={(event) => onTwilioPhoneNumberChange(event.target.value)} />
+                    </Field>
+                    <Field label={t("phone.numberSid")}>
+                      <Input type="password" placeholder={config.TWILIO_PHONE_NUMBER_SID || t("placeholder.optional")} value={twilioPhoneNumberSid} onChange={(event) => onTwilioPhoneNumberSidChange(event.target.value)} />
+                    </Field>
+                  </div>
+                  <PhoneSetupGuide items={twilioTestChecklist} />
+                  <TwilioDebuggerPanel
+                    alerts={twilioDebuggerAlerts}
+                    error={twilioDebuggerError}
+                    loading={twilioDebuggerLoading}
+                    onRefresh={onRefreshTwilioDebugger}
                   />
-                  {phoneConnectionToggleLabel}
-                </Button>
-              </div>
-            </div>
+                </>
+              )}
 
-            {notice && <PhoneNotice notice={notice} />}
-
-            <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
-              <StatusTile label={t("common.provider")} value={providerLabel(phoneProvider, t)} tone={phoneProvider === "none" ? "neutral" : "ok"} />
-              <StatusTile label={t("common.connection")} value={connectionLabel(phoneConnectionStatus, t)} tone={connectionTone(phoneConnectionStatus)} />
-              <StatusTile label={t("phone.inboundCalls")} value={selectedPhoneProviderConfigured ? t("phone.ready") : t("phone.notConnected")} tone={selectedPhoneProviderConfigured ? "ok" : "warning"} />
-              <StatusTile label={t("phone.latestCall")} value={phoneOutcomeLabel(phoneStatus.last_call_outcome, t)} tone={phoneOutcomeTone(phoneStatus.last_call_outcome)} />
-              <StatusTile label={t("phone.recentCalls")} value={recentCallSummaryValue(phoneStatus, t)} tone={recentCallSummaryTone(phoneStatus)} />
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field label={t("phone.connectionMode")}>
-                <Select value={phoneConnectionMode} onValueChange={onPhoneConnectionModeChange}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t("phone.connectionModePlaceholder")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="automatic">{t("phone.automatic")}</SelectItem>
-                    <SelectItem value="manual">{t("phone.advancedCustomUrl")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label={t("phone.aiProvider")}>
-                <Select value={phoneRealtimeProvider || "default"} onValueChange={(next) => onPhoneRealtimeProviderChange(next === "default" ? "" : next)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t("phone.useRuntimeDefault", "Use runtime default")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="default">{t("phone.useRuntimeDefault", "Use Runtime Default")}</SelectItem>
-                    <SelectItem value="openai">OpenAI Realtime</SelectItem>
-                    <SelectItem value="gemini">Gemini Live</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-            </div>
-
-            <Field label={t("phone.transferTarget")}>
-              <Input placeholder="+15551234567" value={phoneTransferTarget} onChange={(event) => onPhoneTransferTargetChange(event.target.value)} />
-            </Field>
-
-            {phoneProvider === "twilio" && (
-              <>
+              {phoneProvider === "telnyx" && (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <Field label={t("phone.accountSid")}>
-                    <Input type="password" placeholder={config.TWILIO_ACCOUNT_SID || "AC..."} value={twilioAccountSid} onChange={(event) => onTwilioAccountSidChange(event.target.value)} />
+                  <Field label={t("phone.apiKey")}>
+                    <Input type="password" placeholder={config.TELNYX_API_KEY || "KEY..."} value={telnyxApiKey} onChange={(event) => onTelnyxApiKeyChange(event.target.value)} />
                   </Field>
-                  <Field label={t("phone.authToken")}>
-                    <Input type="password" placeholder={config.TWILIO_AUTH_TOKEN || t("placeholder.authToken")} value={twilioAuthToken} onChange={(event) => onTwilioAuthTokenChange(event.target.value)} />
+                  <Field label={t("phone.callControlAppId")}>
+                    <Input value={telnyxCallControlAppId} onChange={(event) => onTelnyxCallControlAppIdChange(event.target.value)} />
                   </Field>
-                  <Field label={t("phone.number")}>
-                    <Input placeholder="+15551234567" value={twilioPhoneNumber} onChange={(event) => onTwilioPhoneNumberChange(event.target.value)} />
+                  <Field label={t("common.applicationName")}>
+                    <Input value={telnyxApplicationName} onChange={(event) => onTelnyxApplicationNameChange(event.target.value)} />
                   </Field>
-                  <Field label={t("phone.numberSid")}>
-                    <Input type="password" placeholder={config.TWILIO_PHONE_NUMBER_SID || t("placeholder.optional")} value={twilioPhoneNumberSid} onChange={(event) => onTwilioPhoneNumberSidChange(event.target.value)} />
+                  <Field label={t("phone.telnyxPhoneNumber", "Telnyx Phone Number")}>
+                    <Input placeholder="+15551234567" value={telnyxPhoneNumber} onChange={(event) => onTelnyxPhoneNumberChange(event.target.value)} />
                   </Field>
                 </div>
-                <StaffDirectory />
-                <PhoneSetupGuide items={twilioTestChecklist} />
-                <TwilioDebuggerPanel
-                  alerts={twilioDebuggerAlerts}
-                  error={twilioDebuggerError}
-                  loading={twilioDebuggerLoading}
-                  onRefresh={onRefreshTwilioDebugger}
-                />
-              </>
-            )}
+              )}
 
-            {phoneProvider === "telnyx" && (
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label={t("phone.apiKey")}>
-                  <Input type="password" placeholder={config.TELNYX_API_KEY || "KEY..."} value={telnyxApiKey} onChange={(event) => onTelnyxApiKeyChange(event.target.value)} />
-                </Field>
-                <Field label={t("phone.callControlAppId")}>
-                  <Input value={telnyxCallControlAppId} onChange={(event) => onTelnyxCallControlAppIdChange(event.target.value)} />
-                </Field>
-                <Field label={t("common.applicationName")}>
-                  <Input value={telnyxApplicationName} onChange={(event) => onTelnyxApplicationNameChange(event.target.value)} />
-                </Field>
-                <Field label={t("phone.telnyxPhoneNumber", "Telnyx Phone Number")}>
-                  <Input placeholder="+15551234567" value={telnyxPhoneNumber} onChange={(event) => onTelnyxPhoneNumberChange(event.target.value)} />
-                </Field>
+              <details className="rounded-lg bg-muted/40 p-4">
+                <summary className="cursor-pointer text-sm font-medium">{t("common.advanced")}</summary>
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <Field label={t("phone.customUrl")}>
+                    <Input placeholder="https://voice.example.com" value={phonePublicBaseUrl} onChange={(event) => onPhonePublicBaseUrlChange(event.target.value)} />
+                  </Field>
+                  <Field label={t("phone.connectorPath")}>
+                    <Input placeholder={t("placeholder.bundledAutomatically")} value={cloudflaredBin} onChange={(event) => onCloudflaredBinChange(event.target.value)} />
+                    <p className="text-xs text-muted-foreground">{t("phone.connectorHint")}</p>
+                  </Field>
+                </div>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  {translatePhoneConnectionMessage(phoneStatus.connection.message, t)}
+                </p>
+              </details>
+            </Card>
+          )}
+        </div>
+      </SettingsPanel>
+
+      <SettingsPanel section="notifications">
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("settings.notificationsTitle", "Notifications")}</h2>
+          <p className="text-sm text-muted-foreground">
+            {t("settings.notificationsDescription", "Show local desktop alerts when calls create work for the owner.")}
+          </p>
+        </div>
+        <Separator />
+        <Card className="rounded-lg p-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <Bell className="h-4 w-4" />
               </div>
-            )}
-
-            <details className="rounded-lg bg-muted/40 p-4">
-              <summary className="cursor-pointer text-sm font-medium">{t("common.advanced")}</summary>
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <Field label={t("phone.customUrl")}>
-                  <Input placeholder="https://voice.example.com" value={phonePublicBaseUrl} onChange={(event) => onPhonePublicBaseUrlChange(event.target.value)} />
-                </Field>
-                <Field label={t("phone.connectorPath")}>
-                  <Input placeholder={t("placeholder.bundledAutomatically")} value={cloudflaredBin} onChange={(event) => onCloudflaredBinChange(event.target.value)} />
-                  <p className="text-xs text-muted-foreground">{t("phone.connectorHint")}</p>
-                </Field>
-              </div>
-              <p className="mt-3 text-sm text-muted-foreground">
-                {translatePhoneConnectionMessage(phoneStatus.connection.message, t)}
-              </p>
-            </details>
-          </Card>
-        )}
-      </div>
-
-      {/* Notifications Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("settings.notificationsTitle", "Notifications")}</h2>
-        <p className="text-sm text-muted-foreground">
-          {t("settings.notificationsDescription", "Show local desktop alerts when calls create work for the owner.")}
-        </p>
-      </div>
-      <Separator />
-      <Card className="rounded-lg p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-              <Bell className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h3 className="text-base font-semibold">{t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}</h3>
-              <p className="text-sm text-muted-foreground">
-                {t(
-                  "settings.desktopNotificationsDescription",
-                  "Notify you when Listency captures a new booking, callback, customer request, or failure that needs review.",
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-base font-semibold">{t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}</h3>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "settings.desktopNotificationsDescription",
+                    "Notify you when Listency captures a new booking, callback, customer request, or failure that needs review.",
+                  )}
+                </p>
+                {desktopNotificationPermission === "unsupported" && (
+                  <p className="text-sm text-destructive">
+                    {t("settings.notificationsUnsupported", "Desktop notifications are not available in this environment.")}
+                  </p>
                 )}
+                {desktopNotificationPermission === "denied" && (
+                  <p className="text-sm text-destructive">
+                    {t("settings.notificationsDenied", "Notifications are blocked. Enable them in your browser or system settings.")}
+                  </p>
+                )}
+              </div>
+            </div>
+            <Switch
+              checked={desktopNotificationsEnabled}
+              disabled={desktopNotificationPermission === "unsupported"}
+              aria-label={t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}
+              onCheckedChange={(checked) => void onDesktopNotificationsEnabledChange(checked)}
+            />
+          </div>
+        </Card>
+      </SettingsPanel>
+
+      <SettingsPanel section="general">
+        <h2 className="text-lg font-semibold">{t("settings.calls")}</h2>
+        <CallLimit />
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("updates.sectionTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("updates.sectionDescription")}</p>
+        </div>
+        <Separator />
+        <AppUpdateCard updater={updater} hasActiveSession={hasActiveSession} />
+      </SettingsPanel>
+
+      <SettingsPanel section="advanced">
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("settings.dataTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.dataDescription")}</p>
+        </div>
+        <Separator />
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="space-y-3 rounded-lg p-5">
+            <div>
+              <h3 className="text-base font-semibold">{t("settings.retentionTitle")}</h3>
+              <p className="text-sm text-muted-foreground">{t("settings.retentionDescription")}</p>
+            </div>
+            <Button type="button" variant="outline" onClick={onPruneLogs}>
+              <RotateCcw className="h-4 w-4" />
+              {t("action.clean30Days")}
+            </Button>
+          </Card>
+          <Card className="space-y-3 rounded-lg p-5">
+            <div>
+              <h3 className="text-base font-semibold">{t("settings.clearLogsTitle")}</h3>
+              <p className="text-sm text-muted-foreground">
+                {t("settings.clearLogsDescription")}
               </p>
-              {desktopNotificationPermission === "unsupported" && (
-                <p className="text-sm text-destructive">
-                  {t("settings.notificationsUnsupported", "Desktop notifications are not available in this environment.")}
-                </p>
-              )}
-              {desktopNotificationPermission === "denied" && (
-                <p className="text-sm text-destructive">
-                  {t("settings.notificationsDenied", "Notifications are blocked. Enable them in your browser or system settings.")}
-                </p>
-              )}
+            </div>
+            <Button type="button" variant="destructive" disabled={hasActiveSession} onClick={handleClearLogs}>
+              <Trash2 className="h-4 w-4" />
+              {t("action.clearLogs")}
+            </Button>
+          </Card>
+          <Card className="space-y-3 rounded-lg p-5">
+            <div>
+              <h3 className="text-base font-semibold">{t("settings.diagnosticsTitle", "Export Diagnostics")}</h3>
+              <p className="text-sm text-muted-foreground">
+                {t("settings.diagnosticsDescription", "Download a redacted support file with local runtime, phone, and recent error context.")}
+              </p>
+            </div>
+            <Button type="button" variant="outline" onClick={onDownloadDiagnostics}>
+              <Download className="h-4 w-4" />
+              {t("action.exportDiagnostics", "Export Diagnostics")}
+            </Button>
+          </Card>
+        </div>
+
+        {/* Support Section */}
+        <div className="pt-2">
+          <h2 className="text-lg font-semibold">{t("settings.supportTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.supportDescription")}</p>
+        </div>
+        <Separator />
+        <Card className="space-y-4 rounded-lg p-5">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+              <LifeBuoy className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-base font-semibold">{t("settings.supportHelpTitle")}</h3>
+              <p className="text-sm text-muted-foreground">
+                {t("settings.supportHelpDescription")}
+              </p>
             </div>
           </div>
-          <Switch
-            checked={desktopNotificationsEnabled}
-            disabled={desktopNotificationPermission === "unsupported"}
-            aria-label={t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}
-            onCheckedChange={(checked) => void onDesktopNotificationsEnabledChange(checked)}
-          />
-        </div>
-      </Card>
-
-      {/* Application Updates Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("updates.sectionTitle")}</h2>
-        <p className="text-sm text-muted-foreground">{t("updates.sectionDescription")}</p>
-      </div>
-      <Separator />
-      <AppUpdateCard updater={updater} hasActiveSession={hasActiveSession} />
-
-      {/* Data Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("settings.dataTitle")}</h2>
-        <p className="text-sm text-muted-foreground">{t("settings.dataDescription")}</p>
-      </div>
-      <Separator />
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="space-y-3 rounded-lg p-5">
-          <div>
-            <h3 className="text-base font-semibold">{t("settings.retentionTitle")}</h3>
-            <p className="text-sm text-muted-foreground">{t("settings.retentionDescription")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild type="button" variant="outline">
+              <a href={DEVELOPER_CONTACT_URL} target="_blank" rel="noreferrer">
+                {t("action.contactDeveloper")}
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            </Button>
+            <Button asChild type="button" variant="outline">
+              <a href={LISTENCY_ISSUES_URL} target="_blank" rel="noreferrer">
+                {t("action.reportIssue")}
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            </Button>
           </div>
-          <Button type="button" variant="outline" onClick={onPruneLogs}>
-            <RotateCcw className="h-4 w-4" />
-            {t("action.clean30Days")}
-          </Button>
         </Card>
-        <Card className="space-y-3 rounded-lg p-5">
-          <div>
-            <h3 className="text-base font-semibold">{t("settings.clearLogsTitle")}</h3>
-            <p className="text-sm text-muted-foreground">
-              {t("settings.clearLogsDescription")}
-            </p>
-          </div>
-          <Button type="button" variant="destructive" disabled={hasActiveSession} onClick={handleClearLogs}>
-            <Trash2 className="h-4 w-4" />
-            {t("action.clearLogs")}
-          </Button>
-        </Card>
-        <Card className="space-y-3 rounded-lg p-5">
-          <div>
-            <h3 className="text-base font-semibold">{t("settings.diagnosticsTitle", "Export Diagnostics")}</h3>
-            <p className="text-sm text-muted-foreground">
-              {t("settings.diagnosticsDescription", "Download a redacted support file with local runtime, phone, and recent error context.")}
-            </p>
-          </div>
-          <Button type="button" variant="outline" onClick={onDownloadDiagnostics}>
-            <Download className="h-4 w-4" />
-            {t("action.exportDiagnostics", "Export Diagnostics")}
-          </Button>
-        </Card>
-      </div>
-
-      {/* Support Section */}
-      <div className="pt-2">
-        <h2 className="text-lg font-semibold">{t("settings.supportTitle")}</h2>
-        <p className="text-sm text-muted-foreground">{t("settings.supportDescription")}</p>
-      </div>
-      <Separator />
-      <Card className="space-y-4 rounded-lg p-5">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-            <LifeBuoy className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-base font-semibold">{t("settings.supportHelpTitle")}</h3>
-            <p className="text-sm text-muted-foreground">
-              {t("settings.supportHelpDescription")}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild type="button" variant="outline">
-            <a href={DEVELOPER_CONTACT_URL} target="_blank" rel="noreferrer">
-              {t("action.contactDeveloper")}
-              <ExternalLink className="h-4 w-4" />
-            </a>
-          </Button>
-          <Button asChild type="button" variant="outline">
-            <a href={LISTENCY_ISSUES_URL} target="_blank" rel="noreferrer">
-              {t("action.reportIssue")}
-              <ExternalLink className="h-4 w-4" />
-            </a>
-          </Button>
-        </div>
-      </Card>
-    </div>
+      </SettingsPanel>
+    </Tabs>
   );
 }
 
