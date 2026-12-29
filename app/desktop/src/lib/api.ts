@@ -84,6 +84,13 @@ export type Staff = { name: string; department: string; phone: string; start: st
 export type Reservation = { task_id: number; event_id: string; start: string; end: string; calendar_id: string };
 export type CalendarBooking = Pick<FollowUpTask, "id" | "caller_name" | "caller_phone" | "title" | "summary" | "is_test">
   & Pick<Reservation, "event_id" | "start" | "end">;
+export type CalendarSync = {
+  connected: boolean;
+  busy: { start: string; end: string }[];
+  conflicts: number[];
+  changed: number[];
+  cancelled: number[];
+};
 export const api = {
   setCallLimit: (minutes: number) => request<{ minutes: number }>("/call-limit", {
     method: "PUT", body: JSON.stringify({minutes}),
@@ -94,6 +101,8 @@ export const api = {
   }),
   schedule: (start: string, end: string) =>
     request<{ bookings: CalendarBooking[] }>(`/reservations?${new URLSearchParams({ start, end })}`),
+  syncCalendar: (start: string, end: string) =>
+    request<CalendarSync>(`/calendar/google/sync?${new URLSearchParams({ start, end })}`, { method: "POST" }),
   createBooking: (data: { name: string; phone: string; notes: string; start: string; end: string; sms: boolean }) =>
     request<{ booking: Reservation; sms: string }>("/reservations", { method: "POST", body: JSON.stringify(data) }),
   reservation: (id: number) => request<{ booking: Reservation | null }>(`/reservations/${id}`),

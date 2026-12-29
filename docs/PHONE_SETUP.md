@@ -88,11 +88,22 @@ up to 60). Longer calls can increase provider usage.
    a saved booking.
 
 Listency handles one booking at a time per time slot, not multiple rooms or
-staff calendars. Google busy events filter candidate slots. This is not a
-two-way background sync: the day and week views show Listency reservations,
-not unrelated Google events. Make changes in Calendar or Inbox and verify Google Calendar
-before retrying after a network error. Marking an Inbox task done or dismissed
-does not cancel the booking.
+staff calendars. Marking an Inbox task done or dismissed does not cancel its booking.
+
+### Google Calendar refresh
+
+While Calendar is visible, Listency checks the displayed day or week about
+every 30 seconds and on focus. Use Refresh to check immediately. This is not
+an always-on background service. Other Google events appear as read-only busy
+times without names or descriptions. They also filter candidate slots.
+
+For linked bookings, Google time changes and explicit cancellations update
+Listency without sending customer SMS. Moving a booking to another week can
+be detected from either week. Conflicting changes, unsupported changes such
+as converting to a recurring series, or missing events are not treated as
+cancellations. Check highlighted bookings in Google Calendar and refresh
+after resolving differences. If Google cannot be reached, local bookings
+remain visible. Verify Google Calendar before retrying an interrupted write.
 
 ## Logs And Debugging
 

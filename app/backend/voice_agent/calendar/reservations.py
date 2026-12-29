@@ -36,19 +36,55 @@ def events_url(config):
     return "https://www.googleapis.com/calendar/v3/calendars/" + quote(config["id"], safe="") + "/events"
 
 
-def overlaps_google(session, config, start, end, exclude=""):
+def google_pages(session, config, start, end, fields):
     params = {"timeMin": start, "timeMax": end, "singleEvents": "true",
-              "fields": "items(id,status,transparency),nextPageToken"}
+              "fields": f"items({fields}),nextPageToken,timeZone"}
     while True:
         res = session.get(events_url(config), params=params, timeout=8)
         res.raise_for_status()
         body = res.json()
-        if any(e["id"] != exclude and e.get("transparency") != "transparent" and e.get("status") != "cancelled"
-               for e in body["items"]):
-            return True
+        yield body
         if not body.get("nextPageToken"):
-            return False
+            return
         params["pageToken"] = body["nextPageToken"]
+
+
+def overlaps_google(session, config, start, end, exclude=""):
+    return any(e["id"] != exclude and e.get("transparency") != "transparent" and e.get("status") != "cancelled"
+               for page in google_pages(session, config, start, end, "id,status,transparency")
+               for e in page["items"])
+
+
+EVENT_FIELDS = "id,status,start,end,transparency,recurrence,recurringEventId,etag"
+
+
+def google_event(session, config, remote_id):
+    response = session.get(events_url(config) + "/" + quote(remote_id, safe=""),
+                           params={"fields": EVENT_FIELDS}, timeout=8)
+    response.raise_for_status()
+    event = response.json()
+    if event["id"] != remote_id:
+        raise ValueError("Unexpected calendar event")
+    return event
+
+
+def event_times(event):
+    def utc(value):
+        moment = datetime.fromisoformat(value["dateTime"])
+        if not moment.tzinfo:
+            raise ValueError("Missing calendar offset")
+        return moment.astimezone(UTC).isoformat(timespec="seconds")
+
+    start, end = utc(event["start"]), utc(event["end"])
+    if end <= start:
+        raise ValueError("Invalid calendar duration")
+    return start, end
+
+
+def timed_booking(event):
+    return (event.get("status") == "confirmed" and not event.get("recurrence")
+            and not event.get("recurringEventId") and "dateTime" in event.get("start", {})
+            and "dateTime" in event.get("end", {}))
 
 
 def configure_calendar(db, calendar_id, credentials):
@@ -113,21 +149,25 @@ def available_candidates(db, slots):
     return result
 
 
-def schedule(db: Database, start: str, end: str):
+def calendar_bounds(start: str, end: str):
     # Use the actual offsets at both boundaries: a DST week can last 169 hours.
     try:
         a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
         if not a.tzinfo or not b.tzinfo or not timedelta(0) < b - a <= timedelta(days=8):
             raise ValueError
-        bounds = (b.astimezone(UTC).isoformat(), a.astimezone(UTC).isoformat())
+        return a.astimezone(UTC).isoformat(), b.astimezone(UTC).isoformat()
     except (ValueError, OverflowError):
         raise HTTPException(400, "Choose a calendar range of up to eight days with timezone offsets.") from None
+
+
+def schedule(db: Database, start: str, end: str):
+    start, end = calendar_bounds(start, end)
     with db.open_connection() as conn:
         rows = conn.execute(
             """SELECT t.id, t.caller_name, t.caller_phone, t.title, t.summary, t.is_test,
                       r.start, r.end, r.event_id
                FROM reservations r JOIN follow_up_tasks t ON t.id = r.task_id
-               WHERE r.start < ? AND r.end > ? ORDER BY r.start, t.id""", bounds,
+               WHERE r.start < ? AND r.end > ? ORDER BY r.start, t.id""", (end, start),
         )
         return [dict(row) for row in rows]
 
@@ -174,8 +214,13 @@ def manage(db, env_store, task_id, update):
             try:
                 with google_session(config) as session:
                     url = events_url(config)
+                    if previous and calendar_id:
+                        current = google_event(session, config, remote_id)
+                        if not timed_booking(current) or event_times(current) != (previous["start"], previous["end"]):
+                            raise HTTPException(409, "Refresh Google Calendar before editing.")
+                        headers = {"If-Match": current["etag"]}
                     if update.cancel:
-                        res = session.delete(url + "/" + remote_id, timeout=10)
+                        res = session.delete(url + "/" + remote_id, headers=headers, timeout=10)
                     else:
                         if overlaps_google(session, config, start, end, remote_id):
                             raise HTTPException(409, "Time unavailable in Google Calendar.")
@@ -183,11 +228,13 @@ def manage(db, env_store, task_id, update):
                         if not calendar_id:
                             res = None
                         elif previous:
-                            res = session.patch(url + "/" + remote_id, json=data, timeout=10)
+                            res = session.patch(url + "/" + remote_id, headers=headers, json=data, timeout=10)
                         else:
                             data.update(id=remote_id, summary=f"Listency booking #{task_id}")
                             res = session.post(url, json=data, timeout=10)
                     if res is not None:
+                        if res.status_code == 412:
+                            raise HTTPException(409, "Refresh Google Calendar before editing.")
                         res.raise_for_status()
             except HTTPException:
                 raise

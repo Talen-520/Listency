@@ -98,6 +98,9 @@ The development **Calendar** shows confirmed Listency bookings by day or week.
 Select a free slot to add a booking, or open **Pending bookings** to confirm a
 caller’s request. Drag to reschedule or resize an appointment, then review and
 save the new time. Select a booking to cancel it.
+With Google Calendar connected, the visible day or week refreshes about every
+30 seconds. Other Google events appear as read-only busy times. Linked bookings
+reflect Google time changes and explicit cancellations without sending SMS.
 
 ## Quick Start
 

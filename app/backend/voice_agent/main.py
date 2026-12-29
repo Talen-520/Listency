@@ -15,7 +15,7 @@ from twilio.request_validator import RequestValidator
 from starlette.datastructures import FormData
 
 from voice_agent import __version__
-from voice_agent.calendar import reservations
+from voice_agent.calendar import google_sync, reservations
 from voice_agent.analytics import build_daily_calls, build_local_analytics
 from voice_agent.config.env_store import EnvStore
 from voice_agent.core.business_hours import WEEKDAYS, default_business_hours, resolve_business_hours
@@ -1041,6 +1041,11 @@ def google_config():
 @app.put("/calendar/google")
 def connect_calendar(update: GoogleConfig):
     return reservations.configure_calendar(db, update.id.strip(), update.credentials)
+
+
+@app.post("/calendar/google/sync")
+def sync_google_calendar(start: str, end: str):
+    return google_sync.sync(db, start, end)
 
 
 class ManualBooking(BaseModel):

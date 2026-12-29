@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
-import type { EventApi, EventSourceFuncArg } from "@fullcalendar/core";
+import type { EventApi, EventInput } from "@fullcalendar/core";
 import ja from "@fullcalendar/core/locales/ja";
 import zh from "@fullcalendar/core/locales/zh-cn";
 import interaction from "@fullcalendar/interaction";
 import luxon from "@fullcalendar/luxon3";
 import timeGrid from "@fullcalendar/timegrid";
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Inbox, Plus, Settings2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Inbox, Plus, RefreshCw, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BookingEditor } from "@/features/inbox/booking-editor";
 import { inQueue } from "@/features/inbox/queues";
-import { api, type CalendarBooking } from "@/lib/api";
+import { api, type CalendarBooking, type CalendarSync } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { FollowUpTask } from "@/lib/types";
 import "./calendar.css";
@@ -23,17 +23,6 @@ const clock = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
 
 type Slot = { start: string; end: string };
 type Editor = { task?: CalendarBooking | FollowUpTask; proposed?: Slot };
-
-async function loadBookings({ startStr, endStr }: EventSourceFuncArg) {
-  const { bookings } = await api.schedule(startStr, endStr);
-  return bookings.map((row) => ({
-    id: String(row.id),
-    title: row.caller_name || row.caller_phone || row.title,
-    start: row.start,
-    end: row.end,
-    extendedProps: { row },
-  }));
-}
 
 export default function CalendarView({
   tasks,
@@ -54,6 +43,11 @@ export default function CalendarView({
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [range, setRange] = useState<Slot>();
+  const [refresh, setRefresh] = useState(0);
+  const [bookings, setBookings] = useState<CalendarBooking[]>([]);
+  const [google, setGoogle] = useState<CalendarSync>();
+  const [syncFailed, setSyncFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [panel, setPanel] = useState<"pending" | "editor" | null>(null);
   const [editor, setEditor] = useState<Editor>({});
@@ -62,18 +56,77 @@ export default function CalendarView({
   const task = editor.task;
   const pendingTitle = t("dashboard.pendingBookings");
   const getCalendar = () => calendar.current!.getApi();
+  const reload = () => setRefresh((value) => value + 1);
+  const events = useMemo<EventInput[]>(
+    () => [
+      ...bookings.map((row) => ({
+        id: String(row.id),
+        title: row.caller_name || row.caller_phone || row.title,
+        start: row.start,
+        end: row.end,
+        classNames: google?.conflicts.includes(row.id) ? ["calendar-conflict"] : [],
+        extendedProps: { row },
+      })),
+      ...(google?.busy ?? []).map((slot) => ({
+        ...slot,
+        title: t("calendar.busy"),
+        allDay: false,
+        editable: false,
+        interactive: false,
+        classNames: ["google-busy"],
+      })),
+    ],
+    [bookings, google, t],
+  );
 
   useEffect(() => {
-    const refresh = () => {
-      if (!document.hidden) calendar.current?.getApi().refetchEvents();
+    if (!range) return;
+    let active = true;
+    const { start, end } = range;
+    async function local() {
+      const result = await api.schedule(start, end);
+      if (active) {
+        setBookings(result.bookings);
+        setFailed(false);
+      }
+    }
+    async function load() {
+      setLoading(true);
+      await local();
+      if (!active) return;
+      const synced = await api.syncCalendar(start, end).catch(() => null);
+      if (!active) return;
+      setSyncFailed(!synced);
+      if (synced) {
+        setGoogle(synced);
+        if (synced.changed.length || synced.cancelled.length) await local();
+      } else {
+        setGoogle(undefined);
+      }
+    }
+    void load()
+      .catch(() => {
+        if (active) setFailed(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
     };
-    const timer = window.setInterval(refresh, 30000);
-    window.addEventListener("focus", refresh);
+  }, [range, refresh]);
+
+  useEffect(() => {
+    const refreshVisible = () => {
+      if (!document.hidden && !loading && !saving) reload();
+    };
+    const timer = window.setInterval(refreshVisible, 30000);
+    window.addEventListener("focus", refreshVisible);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", refreshVisible);
     };
-  }, []);
+  }, [loading, saving]);
 
   function openEditor(next: Editor) {
     setEditor(next);
@@ -120,6 +173,7 @@ export default function CalendarView({
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Clock3 className="size-3.5" />
             {zone}
+            {google?.connected && <span>· Google Calendar</span>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -155,6 +209,17 @@ export default function CalendarView({
             <ChevronRight />
           </Button>
         </div>
+        <Button
+          className="ml-auto"
+          variant="ghost"
+          size="icon"
+          onClick={reload}
+          disabled={loading}
+          title={t("action.refresh")}
+          aria-label={t("action.refresh")}
+        >
+          <RefreshCw className={loading ? "animate-spin" : ""} />
+        </Button>
         <Tabs value={view} onValueChange={(value) => getCalendar().changeView(value)}>
           <TabsList className="h-9 rounded-full">
             <TabsTrigger className="rounded-full px-4 py-1" value="timeGridDay">
@@ -166,10 +231,10 @@ export default function CalendarView({
           </TabsList>
         </Tabs>
       </div>
-      {failed && (
+      {(failed || syncFailed || !!google?.conflicts.length) && (
         <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
-          {t("calendar.error")}
-          <Button variant="outline" size="sm" onClick={() => getCalendar().refetchEvents()}>
+          {t(failed ? "calendar.error" : syncFailed ? "calendar.syncFailed" : "calendar.syncConflict")}
+          <Button variant="outline" size="sm" disabled={loading} onClick={reload}>
             {t("calendar.retry")}
           </Button>
         </div>
@@ -186,9 +251,12 @@ export default function CalendarView({
             headerToolbar={false}
             firstDay={1}
             height="max(420px, calc(100dvh - 280px))"
-            datesSet={({ view }) => {
+            datesSet={({ view, startStr, endStr }) => {
               setTitle(view.title);
               setView(view.type);
+              setRange((current) =>
+                current?.start === startStr && current.end === endStr ? current : { start: startStr, end: endStr },
+              );
             }}
             allDaySlot={false}
             nowIndicator
@@ -196,12 +264,7 @@ export default function CalendarView({
             slotLabelFormat={clock}
             eventTimeFormat={clock}
             snapDuration="00:15:00"
-            events={loadBookings}
-            loading={setLoading}
-            eventSourceFailure={() => setFailed(true)}
-            eventSourceSuccess={() => {
-              setFailed(false);
-            }}
+            events={events}
             editable={!failed}
             selectable={!failed}
             selectMinDistance={4}
@@ -210,16 +273,18 @@ export default function CalendarView({
               if (!failed) selectSlot(date, new Date(date.getTime() + 1800000));
             }}
             eventInteractive
-            eventClick={({ event }) => openEditor({ task: event.extendedProps.row })}
+            eventClick={({ event }) => {
+              if (event.extendedProps.row) openEditor({ task: event.extendedProps.row });
+            }}
             eventDrop={proposeMove}
             eventResize={proposeMove}
-            eventContent={({ event, timeText }) => (
+            eventContent={({ event, timeText, isStart }) => (
               <div className="overflow-hidden px-1 text-xs leading-4" title={timeText + " · " + event.title}>
                 <span className="font-semibold">
-                  {event.extendedProps.row.is_test ? t("nav.test") + " · " : ""}
+                  {event.extendedProps.row?.is_test ? t("nav.test") + " · " : ""}
                   {event.title}
                 </span>
-                <span className="block tabular-nums">{timeText}</span>
+                {(event.extendedProps.row || isStart) && <span className="block tabular-nums">{timeText}</span>}
               </div>
             )}
           />
@@ -274,7 +339,7 @@ export default function CalendarView({
                       grid.gotoDate(saved.start);
                       grid.scrollToTime(grid.formatIso(new Date(saved.start)).slice(11, 16));
                     }
-                    grid.refetchEvents();
+                    reload();
                   }}
                 />
               </>

@@ -58,3 +58,22 @@
 .booking-calendar .fc .fc-timegrid-event:focus-visible {
   outline: 1px solid var(--fc-event-border-color);
 }
+
+.booking-calendar .fc .fc-timegrid-event.google-busy {
+  --fc-event-border-color: hsl(var(--muted-foreground));
+  --fc-event-bg-color: hsl(var(--muted));
+  --fc-event-text-color: hsl(var(--muted-foreground));
+  cursor: default;
+  outline: none;
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, hsl(var(--foreground) / 0.05) 6px 8px);
+}
+
+.booking-calendar .google-busy .fc-event-main > div {
+  position: sticky;
+  top: 0;
+}
+
+.booking-calendar .fc .calendar-conflict {
+  --fc-event-border-color: hsl(var(--destructive));
+  outline: 1px solid var(--fc-event-border-color);
+}

@@ -155,6 +155,8 @@ export function BookingEditor({
         "Time already booked.": "calendar.conflict",
         "Choose valid future dates and check the business timezone.": "calendar.invalid",
         "Booking changed. Reopen the request.": "calendar.changed",
+        "Time unavailable in Google Calendar.": "calendar.googleBusy",
+        "Refresh Google Calendar before editing.": "calendar.googleChanged",
       };
       toast.error(errors[message] ? t(errors[message]) : message);
     } finally {
