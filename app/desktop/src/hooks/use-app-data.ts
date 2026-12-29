@@ -1027,22 +1027,32 @@ export function useAppData() {
     setCalendarAvailability(result.availability);
   }, [calendarAvailability]);
 
+  const evaluationRequest = useRef(0);
   const loadEvaluationRun = useCallback(async (id: string) => {
+    const request = ++evaluationRequest.current;
     const result = await api.evaluationRun(id);
-    setSelectedEvaluationRun(result.run);
+    if (request === evaluationRequest.current) setSelectedEvaluationRun(result.run);
   }, []);
 
-  const runEvaluations = useCallback(async () => {
+  const runEvaluations = useCallback(async (ids: string[]) => {
+    if (!ids.length) return;
+    ++evaluationRequest.current;
     setEvaluationRunning(true);
     try {
-      const result = await api.runEvaluations();
+      const result = await api.runEvaluations(ids);
       setSelectedEvaluationRun(result.run);
-      const runs = await api.evaluationRuns();
-      setEvaluationRuns(runs.runs);
+      setEvaluationRuns((runs) => [result.run, ...runs.filter((run) => run.id !== result.run.id)].slice(0, 20));
+      const summary = formatMessage(t("evaluations.latestSummary"), {
+        failed: result.run.failed_count, passed: result.run.passed_count, total: result.run.scenario_count,
+      });
+      if (result.run.failed_count) toast.error(summary);
+      else toast.success(summary);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("toast.actionFailed"));
     } finally {
       setEvaluationRunning(false);
     }
-  }, []);
+  }, [t]);
 
   const updateFollowUpTaskStatus = useCallback(async (id: number, status: FollowUpTask["status"]) => {
     await api.updateFollowUpTaskStatus(id, status);

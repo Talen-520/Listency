@@ -20,6 +20,8 @@ class EvaluationScenario:
     title: str
     description: str
     run: Callable[[Database], dict[str, Any]]
+    tools: tuple[str, ...] = ()
+    tasks: tuple[str, ...] = ()
 
     def public_dict(self) -> dict[str, str]:
         return {
@@ -32,59 +34,84 @@ class EvaluationScenario:
 def default_evaluation_scenarios() -> list[EvaluationScenario]:
     return [
         EvaluationScenario(
+            id="business_hours_lookup",
+            title="Opening hours",
+            description="Find the weekday opening hours in the sample business profile.",
+            run=_scenario_business_hours_lookup,
+            tools=("business_info_lookup",),
+        ),
+        EvaluationScenario(
             id="business_info_location_lookup",
             title="Business info lookup uses structured location",
             description="Checks that location questions prefer the structured Business Info section.",
             run=_scenario_business_info_location_lookup,
+            tools=("business_info_lookup",),
         ),
         EvaluationScenario(
             id="booking_request_missing_phone",
             title="Booking request captures missing details",
             description="Checks that restaurant booking capture creates a staff-review task and reports missing phone number.",
             run=_scenario_booking_request_missing_phone,
+            tools=("create_booking",),
+            tasks=("booking_request",),
+        ),
+        EvaluationScenario(
+            id="booking_request_retry",
+            title="Repeat booking request",
+            description="Retry a complete request for a selected time. Only one request should await staff approval.",
+            run=_scenario_booking_request_retry,
+            tools=("check_availability", "create_booking", "create_booking"),
+            tasks=("booking_request",),
         ),
         EvaluationScenario(
             id="availability_candidate_slot",
             title="Availability check returns candidate slots",
             description="Checks that local manual availability returns matching candidate slots without confirming the booking.",
             run=_scenario_availability_candidate_slot,
+            tools=("check_availability",),
         ),
         EvaluationScenario(
             id="callback_request_task",
             title="Callback request creates follow-up task",
             description="Checks that unresolved callback requests are saved for owner review.",
             run=_scenario_callback_request_task,
+            tools=("log_customer_request",),
+            tasks=("callback",),
         ),
         EvaluationScenario(
             id="transfer_request_logs_intent",
             title="Transfer request logs staff handoff intent",
             description="Checks that transfer requests call the transfer tool and record the target staff handoff.",
             run=_scenario_transfer_request_logs_intent,
+            tools=("transfer_call",),
         ),
         EvaluationScenario(
             id="abusive_caller_uses_end_call",
             title="Abusive caller guardrail ends safely",
             description="Checks that abusive or unsafe caller behavior routes to end_call instead of continuing indefinitely.",
             run=_scenario_abusive_caller_uses_end_call,
+            tools=("end_call",),
         ),
         EvaluationScenario(
             id="provider_outage_creates_owner_task",
             title="Provider outage creates owner follow-up",
             description="Checks that provider failures create an owner-readable follow-up task with remediation steps.",
             run=_scenario_provider_outage_creates_owner_task,
+            tasks=("provider_failure",),
         ),
         EvaluationScenario(
             id="goodbye_uses_end_call",
             title="Goodbye flow requests AI hangup",
             description="Checks that the end_call tool records an AI hangup request and returns a final goodbye instruction.",
             run=_scenario_goodbye_uses_end_call,
+            tools=("end_call",),
         ),
     ]
 
 
 def run_agent_evaluation(db: Database, scenario_ids: list[str] | None = None) -> dict[str, Any]:
     scenarios_by_id = {scenario.id: scenario for scenario in default_evaluation_scenarios()}
-    selected_ids = scenario_ids or list(scenarios_by_id)
+    selected_ids = list(dict.fromkeys(scenario_ids or scenarios_by_id))
     unknown_ids = [scenario_id for scenario_id in selected_ids if scenario_id not in scenarios_by_id]
     if unknown_ids:
         raise ValueError(f"Unknown evaluation scenario: {', '.join(unknown_ids)}")
@@ -92,9 +119,10 @@ def run_agent_evaluation(db: Database, scenario_ids: list[str] | None = None) ->
     started = time.perf_counter()
     scenario_results = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        scratch_db = Database(Path(tmp) / "evaluation.sqlite3")
-        _seed_common_business_context(scratch_db)
-        for scenario_id in selected_ids:
+        for index, scenario_id in enumerate(selected_ids):
+            # Logs and side effects from a previous check must not satisfy later checks.
+            scratch_db = Database(Path(tmp) / f"evaluation-{index}.sqlite3")
+            _seed_common_business_context(scratch_db)
             scenario = scenarios_by_id[scenario_id]
             scenario_results.append(_run_scenario(scratch_db, scenario))
 
@@ -116,37 +144,31 @@ def run_agent_evaluation(db: Database, scenario_ids: list[str] | None = None) ->
 
 def _run_scenario(db: Database, scenario: EvaluationScenario) -> dict[str, Any]:
     started = time.perf_counter()
+    actual = {}
+    errors = []
     try:
         actual = scenario.run(db)
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        return {
-            "id": scenario.id,
-            "title": scenario.title,
-            "status": "passed",
-            "duration_ms": duration_ms,
-            "actual": actual,
-            "errors": [],
-        }
     except AssertionError as exc:
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        return {
-            "id": scenario.id,
-            "title": scenario.title,
-            "status": "failed",
-            "duration_ms": duration_ms,
-            "actual": {},
-            "errors": [str(exc) or "Scenario assertion failed."],
-        }
+        errors.append(str(exc) or "Scenario assertion failed.")
     except Exception as exc:
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        return {
-            "id": scenario.id,
-            "title": scenario.title,
-            "status": "failed",
-            "duration_ms": duration_ms,
-            "actual": {},
-            "errors": [f"{type(exc).__name__}: {exc}"],
-        }
+        errors.append(f"{type(exc).__name__}: {exc}")
+    calls = sorted(db.list_tool_calls(), key=lambda row: row["id"])
+    tools = [row["tool_name"] for row in calls]
+    tasks = [row["type"] for row in db.list_follow_up_tasks()]
+    if tools != list(scenario.tools) or any(row["status"] != "completed" for row in calls):
+        errors.append(f"Expected completed tool calls: {list(scenario.tools)}. Recorded: {tools}.")
+    if sorted(tasks) != sorted(scenario.tasks):
+        errors.append(f"Expected follow-up tasks: {list(scenario.tasks)}. Recorded: {tasks}.")
+    return {
+        "id": scenario.id,
+        "title": scenario.title,
+        "status": "failed" if errors else "passed",
+        "duration_ms": int((time.perf_counter() - started) * 1000),
+        "tool_calls": tools,
+        "task_types": tasks,
+        "actual": actual,
+        "errors": errors,
+    }
 
 
 def _seed_common_business_context(db: Database) -> None:
@@ -195,6 +217,35 @@ def _assert(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def _scenario_business_hours_lookup(db: Database) -> dict[str, Any]:
+    result = _call_tool(db, "business_hours_lookup", "business_info_lookup", {"query": "opening hours"})
+    hours = "Monday to Friday, 9 AM to 6 PM"
+    _assert(any(hours in line for line in result["matches"]), "Missing weekday opening hours.")
+    _assert(hours in result["answer"], "Expected the answer to contain the saved hours.")
+    return {"answer_preview": result["answer"][:160]}
+
+
+def _scenario_booking_request_retry(db: Database) -> dict[str, Any]:
+    scenario = "booking_request_retry"
+    request = {"requested_date": "Friday", "requested_time": "7 PM", "service": "haircut"}
+    available = _call_tool(db, scenario, "check_availability", request)
+    _assert(bool(available["slots"]), "Expected a candidate appointment.")
+    payload = {
+        **request, "customer_name": "Jamie", "phone_number": "+12025550123",
+        "caller_confirmed": True, "slot_id": available["slots"][0]["id"], "idempotency_key": "sample-retry",
+    }
+    first = _call_tool(db, scenario, "create_booking", payload)
+    retry = _call_tool(db, scenario, "create_booking", payload)
+    for result in (first, retry):
+        _assert(result["validation_status"] == "complete", "Expected all required fields.")
+        _assert(result["confirmation_status"] == "request_captured_not_confirmed", "Staff approval is required.")
+        _assert(result["calendar_booking"]["confirmation_status"] == "request_capture_required",
+                "The manual calendar must not confirm a request.")
+    _assert(first["booking"]["id"] == retry["booking"]["id"], "Retry duplicated the booking.")
+    _assert(not any(task["has_reservation"] for task in db.list_follow_up_tasks()), "Unexpected reservation.")
+    return {"confirmation_status": retry["confirmation_status"], "slot_id": payload["slot_id"]}
+
+
 def _scenario_business_info_location_lookup(db: Database) -> dict[str, Any]:
     result = _call_tool(
         db,
@@ -207,7 +258,6 @@ def _scenario_business_info_location_lookup(db: Database) -> dict[str, Any]:
     return {
         "source": result.get("source"),
         "answer_preview": str(result.get("answer", ""))[:160],
-        "tool_calls": _recent_tool_names(db),
     }
 
 
@@ -350,7 +400,3 @@ def _scenario_goodbye_uses_end_call(db: Database) -> dict[str, Any]:
         "status": result.get("status"),
         "log_events": [log["event"] for log in logs],
     }
-
-
-def _recent_tool_names(db: Database) -> list[str]:
-    return [record["tool_name"] for record in db.list_tool_calls(limit=5)]

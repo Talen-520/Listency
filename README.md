@@ -102,6 +102,11 @@ With Google Calendar connected, the visible day or week refreshes about every
 30 seconds. Other Google events appear as read-only busy times. Linked bookings
 reflect Google time changes and explicit cancellations without sending SMS.
 
+In the development **Evaluations** page, run all 10 workflow checks or select
+individual scenarios. Open a saved run to review tool calls and follow-up tasks
+or retry failed checks. Each check uses isolated sample data. These checks do
+not call customers, contact AI providers, or grade your agent’s live responses.
+
 ## Quick Start
 
 For users:

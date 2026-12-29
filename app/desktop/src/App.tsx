@@ -266,12 +266,11 @@ export function App() {
         return (
           <EvaluationsView
             evaluationRunning={data.evaluationRunning}
-            latestRun={data.evaluationRuns[0]}
             runs={data.evaluationRuns}
             scenarios={data.evaluationScenarios}
             selectedRun={data.selectedEvaluationRun}
-            onInspectRun={(runId) => void data.runAction(() => data.loadEvaluationRun(runId), t("evaluations.runLoaded"))}
-            onRunEvaluations={() => void data.runAction(data.runEvaluations, t("evaluations.runComplete"))}
+            onInspectRun={data.loadEvaluationRun}
+            onRunEvaluations={data.runEvaluations}
           />
         );
       case "analytics":

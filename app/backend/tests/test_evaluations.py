@@ -4,9 +4,10 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import voice_agent.main as main
-from voice_agent.evaluations import default_evaluation_scenarios, run_agent_evaluation
+from voice_agent.evaluations import EvaluationScenario, default_evaluation_scenarios, run_agent_evaluation
 from voice_agent.storage.database import Database
 
 
@@ -37,6 +38,50 @@ class AgentEvaluationTest(unittest.TestCase):
             loaded = db.get_agent_evaluation(run["id"])
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded["results"][0]["status"], "passed")
+
+    def test_selection_is_ordered_unique_and_independent_of_other_scenarios(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db = Database(Path(tmp) / "test.sqlite3")
+            booking = "booking_request_missing_phone"
+            selected = run_agent_evaluation(db, ["callback_request_task", booking, booking])
+            self.assertEqual([r["id"] for r in selected["results"]], ["callback_request_task", booking])
+            alone = run_agent_evaluation(db, [booking])
+            self.assertEqual(selected["results"][1]["actual"], alone["results"][0]["actual"])
+            self.assertEqual(selected["results"][1]["tool_calls"], ["create_booking"])
+            self.assertEqual(selected["results"][1]["task_types"], ["booking_request"])
+
+    def test_hours_and_complete_request_are_checked_without_live_data(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db = Database(Path(tmp) / "test.sqlite3")
+            db.upsert_business_profile("Private hours", "Private business")
+            run = run_agent_evaluation(db, ["business_hours_lookup", "booking_request_retry"])
+            self.assertEqual(run["passed_count"], 2)
+            self.assertNotIn("Private", str(run))
+            hours, retry = db.get_agent_evaluation(run["id"])["results"]
+            self.assertEqual(hours["task_types"], [])
+            self.assertEqual(retry["tool_calls"], ["check_availability", "create_booking", "create_booking"])
+            self.assertEqual(retry["task_types"], ["booking_request"])
+            self.assertEqual(retry["actual"]["confirmation_status"], "request_captured_not_confirmed")
+            self.assertEqual(db.list_follow_up_tasks(), [])
+
+    def test_unexpected_side_effect_fails_one_scenario_and_keeps_the_evidence(self) -> None:
+        def unexpected_task(scratch):
+            scratch.create_follow_up_task(type="callback", title="Unexpected", summary="")
+            return {"status": "ok"}
+
+        bad = EvaluationScenario("bad", "Unexpected task", "", unexpected_task)
+        good = default_evaluation_scenarios()[0]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db = Database(Path(tmp) / "test.sqlite3")
+            with patch("voice_agent.evaluations.default_evaluation_scenarios", return_value=[bad, good]):
+                run = run_agent_evaluation(db)
+            self.assertEqual(run["failed_count"], 1)
+            failed, passed = run["results"]
+            self.assertEqual(failed["task_types"], ["callback"])
+            self.assertIn("Expected follow-up tasks", failed["errors"][0])
+            self.assertEqual(failed["actual"]["status"], "ok")
+            self.assertEqual(passed["status"], "passed")
+            self.assertEqual(db.list_follow_up_tasks(), [])
 
     def test_unknown_scenario_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

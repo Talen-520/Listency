@@ -1301,7 +1301,7 @@ async def list_evaluation_scenarios() -> dict[str, Any]:
 @app.post("/evaluations/run")
 async def run_evaluations(request: AgentEvaluationRunRequest) -> dict[str, Any]:
     try:
-        return {"run": run_agent_evaluation(db, request.scenario_ids or None)}
+        return {"run": await asyncio.to_thread(run_agent_evaluation, db, request.scenario_ids or None)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

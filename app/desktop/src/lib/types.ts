@@ -362,6 +362,8 @@ export type EvaluationScenario = {
 };
 
 export type EvaluationScenarioResult = {
+  tool_calls?: string[];
+  task_types?: string[];
   id: string;
   title: string;
   status: string;
