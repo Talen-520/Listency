@@ -16,7 +16,7 @@ from starlette.datastructures import FormData
 
 from voice_agent import __version__
 from voice_agent.calendar import reservations
-from voice_agent.analytics import build_local_analytics
+from voice_agent.analytics import build_daily_calls, build_local_analytics
 from voice_agent.config.env_store import EnvStore
 from voice_agent.core.business_hours import WEEKDAYS, default_business_hours, resolve_business_hours
 from voice_agent.core.session_manager import SessionManager
@@ -396,6 +396,11 @@ async def list_providers() -> dict[str, Any]:
             }
         )
     return {"providers": providers}
+
+
+@app.get("/dashboard/calls")
+def daily_calls() -> dict[str, Any]:
+    return build_daily_calls(db)
 
 
 @app.get("/analytics")
@@ -1049,10 +1054,10 @@ def manage_reservation(task_id: int, update: BookingChange):
 
 
 @app.get("/follow-up-tasks")
-async def list_follow_up_tasks(limit: int = 100, status: str | None = None) -> dict[str, Any]:
+async def list_follow_up_tasks(limit: int = 100, status: str | None = None, include_open: bool = False) -> dict[str, Any]:
     if status and status not in {"new", "in_progress", "done", "dismissed"}:
         raise HTTPException(status_code=400, detail="Unsupported task status.")
-    return {"tasks": db.list_follow_up_tasks(limit, status)}
+    return {"tasks": db.list_follow_up_tasks(limit, status, include_open=include_open)}
 
 
 @app.patch("/follow-up-tasks/{task_id}/status")

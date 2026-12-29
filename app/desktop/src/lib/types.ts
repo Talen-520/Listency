@@ -125,6 +125,14 @@ export type ToolInfo = {
   enabled: boolean;
 };
 
+export type DailyCalls = {
+  total: number;
+  answered: number;
+  hourly: number[];
+  generated_at: string;
+  timezone: string;
+};
+
 export type LocalAnalytics = {
   window: LogTimeWindow;
   since: string;
@@ -327,6 +335,9 @@ export type VoicePreviewRecord = {
 export type LogTimeWindow = "24h" | "7d" | "30d";
 
 export type FollowUpTask = {
+  is_test: boolean;
+  has_reservation: boolean;
+  booking_cancelled: boolean;
   id: number;
   session_id: string | null;
   phone_call_id: number | null;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from voice_agent.storage.database import Database
 
@@ -35,6 +36,32 @@ TASK_TYPES = [
     "transfer_failed",
     "unresolved_question",
 ]
+
+
+def build_daily_calls(db: Database, *, now: datetime | None = None) -> dict[str, Any]:
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    name = db.get_business_hours()["timezone"]
+    try:
+        zone = ZoneInfo(name) if name else None
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = None
+    local = current.astimezone(zone)
+    # A naive midnight uses the computer's local timezone, including DST at midnight.
+    midnight = datetime.combine(local.date(), datetime.min.time(), tzinfo=zone).astimezone(UTC)
+    hourly = [0] * 24
+    answered = 0
+    with db.open_connection() as conn:
+        rows = conn.execute(
+            "SELECT started_at, answered_at, session_id FROM phone_calls WHERE started_at BETWEEN ? AND ?",
+            (midnight.isoformat(), current.isoformat()),
+        )
+        for row in rows:
+            hour = datetime.fromisoformat(row["started_at"]).astimezone(zone).hour
+            hourly[hour] += 1
+            if row["answered_at"] or row["session_id"]:
+                answered += 1
+    return {"total": sum(hourly), "answered": answered, "hourly": hourly,
+            "generated_at": current.isoformat(), "timezone": zone.key if zone else ""}
 
 
 def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | None = None) -> dict[str, Any]:

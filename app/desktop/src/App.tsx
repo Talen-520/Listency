@@ -10,6 +10,7 @@ import { DashboardView } from "@/features/dashboard/dashboard-view";
 import { SetupGuide } from "@/features/dashboard/setup-guide";
 import { EvaluationsView } from "@/features/evaluations/evaluations-view";
 import { InboxView } from "@/features/inbox/inbox-view";
+import type { InboxTarget } from "@/features/inbox/queues";
 import { LogsView } from "@/features/logs/logs-view";
 import { SettingsView, type SettingsSection } from "@/features/settings/settings-view";
 import { TestCallView } from "@/features/test-call/test-call-view";
@@ -25,6 +26,7 @@ import { useI18n } from "@/lib/i18n";
 export function App() {
   const { t, language } = useI18n();
   const [view, setView] = useState<View>("dashboard");
+  const [inboxTarget, setInboxTarget] = useState<InboxTarget>();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const data = useAppData();
   const updater = useAppUpdater({ hasActiveSession: Boolean(data.activeSession) });
@@ -73,6 +75,14 @@ export function App() {
       case "dashboard":
         return (
           <DashboardView
+            tasks={data.followUpTasks}
+            tasksAvailable={data.tasksAvailable}
+            onOpenInbox={(target) => {
+              setInboxTarget(target);
+              setView("inbox");
+            }}
+            onOpenAnalytics={() => setView("analytics")}
+            onOpenLogs={() => setView("logs")}
             status={data.status}
             backendHealth={data.backendHealth}
             activeSession={data.activeSession}
@@ -84,6 +94,9 @@ export function App() {
       case "inbox":
         return (
           <InboxView
+            target={inboxTarget}
+            timeZone={data.businessHoursStatus.timezone}
+            onBookingChange={data.updateBookingState}
             phoneCalls={data.phoneCalls}
             sessions={data.sessions}
             tasks={data.followUpTasks}
@@ -287,7 +300,10 @@ export function App() {
       backendHealth={data.backendHealth}
       activeSession={data.activeSession}
       remainingSeconds={data.remainingSeconds}
-      onViewChange={setView}
+      onViewChange={(next) => {
+        if (view !== next) setInboxTarget(undefined);
+        setView(next);
+      }}
       onStartRuntime={() => void data.runAction(api.startRuntime, t("toast.runtimeStarted"))}
       onStopRuntime={() => void data.runAction(api.stopRuntime, t("toast.runtimeStopped"))}
     >

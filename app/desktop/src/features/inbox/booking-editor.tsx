@@ -69,7 +69,7 @@ function localDate(value: string, zone: string) {
   return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}`;
 }
 
-export function BookingEditor({ task }: { task: FollowUpTask }) {
+export function BookingEditor({ task, onChange }: { task: FollowUpTask; onChange: (id: number, confirmed: boolean) => void }) {
   const { language } = useI18n();
   const l = labels[language];
   const [booking, setBooking] = useState<Reservation | null>();
@@ -104,6 +104,7 @@ export function BookingEditor({ task }: { task: FollowUpTask }) {
         sms,
       });
       setBooking(result.booking);
+      onChange(task.id, Boolean(result.booking));
       setSms(false);
       if (cancel) {
         setStart("");

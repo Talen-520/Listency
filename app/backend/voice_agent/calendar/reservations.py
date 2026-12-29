@@ -175,6 +175,7 @@ def manage(db, env_store, task_id, update):
             except Exception:
                 raise HTTPException(502, "Calendar update unverified. Check Google Calendar before retrying.") from None
         with db.open_connection() as conn:
+            conn.execute("UPDATE follow_up_tasks SET booking_cancelled=? WHERE id=?", (update.cancel, task_id))
             if update.cancel:
                 conn.execute("DELETE FROM reservations WHERE task_id=?", (task_id,))
             else:

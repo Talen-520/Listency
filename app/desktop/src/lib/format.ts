@@ -7,6 +7,15 @@ export function formatDate(value: string | null) {
   return new Date(value).toLocaleString();
 }
 
+export function businessDateFormat(language: string, zone: string | undefined, options: Intl.DateTimeFormatOptions) {
+  try {
+    return new Intl.DateTimeFormat(language, { ...options, timeZone: zone || undefined });
+  } catch {
+    // Older webviews may not recognize a timezone from the backend's newer tzdata.
+    return new Intl.DateTimeFormat(language, options);
+  }
+}
+
 export function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;

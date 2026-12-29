@@ -88,6 +88,12 @@ In the development build, save API keys and models under **Settings > AI Provide
 and phone credentials under **Settings > Phone**. Each section saves separately.
 Call limits and app updates are under **General**.
 
+The development Dashboard shows calls since midnight in your business timezone
+(computer time if unset). The AI answer rate counts recorded phone calls that
+reached an AI session, not all attempts at your carrier or resolved issues.
+Pending bookings and callbacks include earlier days. Select a count to open
+the matching Inbox queue or a recent request to review its details.
+
 ## Quick Start
 
 For users:

@@ -1,22 +1,29 @@
-import { AlertCircle, CheckCircle2, Cpu, Radio, Server, Timer } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, ChevronDown } from "lucide-react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { BusinessOverview } from "./business-overview";
+import type { InboxTarget } from "@/features/inbox/queues";
 import { ProviderStatusCard } from "@/features/dashboard/provider-status-card";
 import { SessionTable } from "@/features/logs/session-table";
 import { formatMessage, translateStatus, useI18n } from "@/lib/i18n";
 import { isRuntimeRunning } from "@/lib/runtime";
-import type { ActiveSession, BackendHealth, ProviderInfo, ReadinessCheck, RuntimeStatus, SessionRecord } from "@/lib/types";
+import type {
+  ActiveSession,
+  BackendHealth,
+  FollowUpTask,
+  ProviderInfo,
+  ReadinessCheck,
+  RuntimeStatus,
+  SessionRecord,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-function translateReadinessLabel(
-  id: string,
-  fallback: string,
-  t: (key: string, fallback?: string) => string,
-) {
+function translateReadinessLabel(id: string, fallback: string, t: (key: string, fallback?: string) => string) {
   const keyById: Record<string, string> = {
     agent: "agent.title",
     backend: "common.backend",
     business: "business.title",
+    business_hours: "businessHours.title",
     phone: "phone.title",
     provider: "common.provider",
     runtime: "common.runtime",
@@ -27,6 +34,11 @@ function translateReadinessLabel(
 }
 
 export function DashboardView({
+  tasks,
+  tasksAvailable,
+  onOpenInbox,
+  onOpenAnalytics,
+  onOpenLogs,
   status,
   backendHealth,
   activeSession,
@@ -34,6 +46,11 @@ export function DashboardView({
   sessions,
   readinessChecks,
 }: {
+  tasks: FollowUpTask[];
+  tasksAvailable: boolean;
+  onOpenInbox: (target: InboxTarget) => void;
+  onOpenAnalytics: () => void;
+  onOpenLogs: () => void;
   status: RuntimeStatus;
   backendHealth: BackendHealth;
   activeSession?: ActiveSession;
@@ -46,105 +63,90 @@ export function DashboardView({
   const runtimeRunning = isRuntimeRunning(status.background_status);
   const runtimeLabel = translateStatus(status.background_status, t);
 
+  const missing = readinessChecks.filter((check) => !check.ready);
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("common.runtime")}</CardTitle>
-          <CardDescription>{t("dashboard.description")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {status.last_error && (
-            <div className="flex gap-3 rounded-lg bg-destructive/10 p-4 text-destructive">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="min-w-0 space-y-1">
-                <p className="text-sm font-medium leading-none">{t("dashboard.runtimeDegraded")}</p>
-                <p className="text-sm">{status.last_error}</p>
-              </div>
-            </div>
+    <div className="min-w-0 space-y-6">
+      {status.last_error && (
+        <div role="alert" className="flex gap-3 rounded-lg bg-destructive/10 p-4 text-sm text-destructive">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <div className="min-w-0 break-words">
+            <p className="font-medium">{t("dashboard.runtimeDegraded")}</p>
+            {status.last_error}
+          </div>
+        </div>
+      )}
+      <BusinessOverview
+        online={backendHealth.available}
+        tasks={tasks}
+        tasksAvailable={tasksAvailable}
+        onOpenInbox={onOpenInbox}
+        onOpenAnalytics={onOpenAnalytics}
+      />
+
+      <details className="group border-y">
+        <summary className="flex cursor-pointer list-none items-center gap-3 py-4 text-sm [&::-webkit-details-marker]:hidden">
+          {missing.length ? (
+            <AlertCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          ) : (
+            <CheckCircle2 className="size-4 shrink-0" />
           )}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <div className="flex gap-3 rounded-lg bg-muted/40 p-4">
-            <Server className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium leading-none">{t("common.backend")}</p>
-              <p className="text-sm text-muted-foreground">{backendHealth.available ? t("status.online") : t("status.offline")}</p>
-            </div>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium">
+              {t("dashboard.checks")} · {readyCount}/{readinessChecks.length}
+            </span>
+            <span className="text-muted-foreground">
+              {missing.length
+                ? missing.map((check) => translateReadinessLabel(check.id, check.label, t)).join(", ")
+                : t("status.ready")}
+            </span>
+          </span>
+          <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="space-y-4 pb-5">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+            <span>
+              {t("common.runtime")}: <span className={cn(runtimeRunning && "shimmer-text")}>{runtimeLabel}</span>
+            </span>
+            <span>
+              {t("common.session")}: {translateStatus(activeSession?.status || "idle", t)}
+            </span>
+            <span>
+              {t("common.limit")}:{" "}
+              {formatMessage(t("common.minutes"), { count: status.session_limit_seconds / 60 })}
+            </span>
           </div>
-          <div className="flex gap-3 rounded-lg bg-muted/40 p-4">
-            <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium leading-none">{t("common.runtime")}</p>
-              <p className={cn("text-sm text-muted-foreground", runtimeRunning && "shimmer-text")}>{runtimeLabel}</p>
-            </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {providers.map((provider) => (
+              <ProviderStatusCard key={provider.name} provider={provider} />
+            ))}
           </div>
-          <div className="flex gap-3 rounded-lg bg-muted/40 p-4">
-            <Radio className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium leading-none">{t("common.session")}</p>
-              <p className="text-sm text-muted-foreground">{translateStatus(activeSession ? activeSession.status : "idle", t)}</p>
-            </div>
-          </div>
-          <div className="flex gap-3 rounded-lg bg-muted/40 p-4">
-            <Timer className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium leading-none">{t("common.limit")}</p>
-              <p className="text-sm text-muted-foreground">
-                {formatMessage(t("common.minutes"), { count: status.session_limit_seconds / 60 })}
-              </p>
-            </div>
-          </div>
-          </div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("dashboard.providers")}</CardTitle>
-          <CardDescription>{t("dashboard.providerDescription")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {providers.map((provider) => (
-            <ProviderStatusCard key={provider.name} provider={provider} />
-          ))}
-        </CardContent>
-      </Card>
-      <Card className="xl:col-span-2">
-        <CardHeader>
-          <CardTitle>{t("dashboard.readiness")}</CardTitle>
-          <CardDescription>
-            {formatMessage(t("dashboard.readinessDescription"), { ready: readyCount, total: readinessChecks.length })}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {readinessChecks.map((check) => {
-            const Icon = check.ready ? CheckCircle2 : AlertCircle;
-            return (
-              <div key={check.id} className="flex gap-3 rounded-lg bg-muted/40 p-4">
-                <Icon
-                  className={
-                    check.ready
-                      ? "mt-0.5 h-4 w-4 shrink-0 text-foreground"
-                      : "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-                  }
-                />
-                <div className="min-w-0 space-y-1">
-                  <p className="text-sm font-medium leading-none">{translateReadinessLabel(check.id, check.label, t)}</p>
-                  <p className="text-sm text-muted-foreground">{check.detail}</p>
+          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+            {readinessChecks.map((check) => {
+              const Icon = check.ready ? CheckCircle2 : AlertCircle;
+              return (
+                <div key={check.id} className="flex gap-2 text-sm">
+                  <Icon className="mt-0.5 size-4 shrink-0" />
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">{translateReadinessLabel(check.id, check.label, t)}</p>
+                    <p className="text-muted-foreground">{check.detail}</p>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </CardContent>
-      </Card>
-      <Card className="xl:col-span-2">
-        <CardHeader>
-          <CardTitle>{t("dashboard.recentSessions")}</CardTitle>
-          <CardDescription>{t("dashboard.recentSessionsDescription")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <SessionTable sessions={sessions.slice(0, 6)} />
-        </CardContent>
-      </Card>
+              );
+            })}
+          </div>
+        </div>
+      </details>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-semibold">{t("dashboard.recentSessions")}</h2>
+          <Button size="sm" variant="ghost" onClick={onOpenLogs}>
+            {t("nav.logs")}
+            <ArrowRight />
+          </Button>
+        </div>
+        <SessionTable sessions={sessions.slice(0, 6)} />
+      </section>
     </div>
   );
 }

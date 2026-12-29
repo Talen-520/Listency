@@ -26,12 +26,18 @@ class ReservationTests(unittest.TestCase):
 
     def test_conflict_version_and_cancellation(self):
         saved = self.change()["booking"]
+        task = next(row for row in self.db.list_follow_up_tasks() if row["id"] == self.ids[0])
+        self.assertTrue(task["has_reservation"])
         with self.assertRaises(HTTPException):
             self.change(1)
         with self.assertRaises(HTTPException):
             self.change(cancel=True)
         self.assertEqual(calendar.available_candidates(self.db, [self.times]), [])
         self.assertIsNone(self.change(version=saved["event_id"], cancel=True)["booking"])
+        task = next(row for row in self.db.list_follow_up_tasks() if row["id"] == self.ids[0])
+        self.assertTrue(task["booking_cancelled"])
+        self.assertFalse(task["has_reservation"])
+        self.assertEqual(task["status"], "new")
         self.assertEqual(calendar.available_candidates(self.db, [self.times]), [self.times])
         self.assertFalse(calendar.available_candidates(self.db, [dict(start="2020-01-01", end="2020-01-02")]))
 

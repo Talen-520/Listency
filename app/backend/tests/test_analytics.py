@@ -7,11 +7,49 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import voice_agent.main as main
-from voice_agent.analytics import build_local_analytics
+from voice_agent.analytics import build_daily_calls, build_local_analytics
 from voice_agent.storage.database import Database
 
 
 class LocalAnalyticsTest(unittest.TestCase):
+    def test_business_day_and_repeated_hour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "db")
+            db.set_business_hours({"timezone": "America/New_York"})
+            now = datetime(2026, 11, 1, 19, tzinfo=UTC)
+            self.assertEqual(build_daily_calls(db, now=now)["total"], 0)
+            # Midnight in New York is 04:00 UTC. 01:00 occurs twice on this date.
+            for hour in [3, 4, 5, 6, 22]:
+                pk = db.create_phone_call("twilio", str(hour))
+                if hour in (3, 5, 6):
+                    db.attach_phone_session(pk, f"session-{hour}")
+                with db.open_connection() as conn:
+                    conn.execute("UPDATE phone_calls SET started_at=? WHERE id=?", (now.replace(hour=hour).isoformat(), pk))
+            db.create_session("microphone", "openai", "test_call", "completed", now.isoformat())
+            calls = build_daily_calls(db, now=now)
+            self.assertEqual(calls["total"], 3)
+            self.assertEqual(calls["answered"], 2)
+            self.assertEqual(calls["hourly"], [1, 2] + [0] * 22)
+            self.assertEqual(calls["timezone"], "America/New_York")
+
+    def test_inbox_includes_older_open_work_beyond_history_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "db")
+            db.create_session("test", "openai", "test_call", "completed", "")
+            old = db.create_follow_up_task(type="callback", title="old", summary="", status="in_progress")
+            for _ in range(100):
+                db.create_follow_up_task(type="customer_request", title="new", summary="")
+            db.create_follow_up_task(type="callback", title="mock", summary="", session_id="test")
+            with db.open_connection() as conn:
+                conn.execute("DELETE FROM sessions WHERE id = 'test'")
+            db = Database(db.path)
+            self.assertEqual(len(db.list_follow_up_tasks()), 100)
+            rows = db.list_follow_up_tasks(include_open=True)
+            self.assertEqual(len(rows), 102)
+            self.assertEqual(rows[-1]["id"], old["id"])
+            self.assertTrue(next(row for row in rows if row["title"] == "mock")["is_test"])
+            self.assertFalse(rows[-1]["is_test"])
+
     def test_builds_owner_facing_metrics_for_window(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db = Database(Path(tmp) / "test.sqlite3")

@@ -8,6 +8,7 @@ import type {
   BusinessInfoSections,
   CalendarAvailability,
   CalendarAvailabilityPayload,
+  DailyCalls,
   DiagnosticsExport,
   EvaluationRun,
   EvaluationScenario,
@@ -127,6 +128,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   providers: () => request<{ providers: ProviderInfo[] }>("/providers"),
+  dailyCalls: () => request<DailyCalls>("/dashboard/calls"),
   analytics: (window: LogTimeWindow) => request<{ analytics: LocalAnalytics }>(`/analytics?window=${encodeURIComponent(window)}`),
   phoneStatus: () => request<PhoneStatus>("/phone/status"),
   startPhoneConnection: () => request<{ connection: PhoneStatus["connection"]; phone: PhoneStatus }>("/phone/connection/start", { method: "POST" }),
@@ -225,7 +227,7 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  followUpTasks: () => request<{ tasks: FollowUpTask[] }>("/follow-up-tasks"),
+  followUpTasks: () => request<{ tasks: FollowUpTask[] }>("/follow-up-tasks?include_open=true"),
   updateFollowUpTaskStatus: (id: number, status: FollowUpTask["status"]) =>
     request<FollowUpTask>(`/follow-up-tasks/${id}/status`, {
       method: "PATCH",

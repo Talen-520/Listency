@@ -222,6 +222,8 @@ class Database:
                   error_message TEXT
                 );
 
+                CREATE INDEX IF NOT EXISTS phone_calls_started_at ON phone_calls(started_at);
+
                 CREATE TABLE IF NOT EXISTS follow_up_tasks (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   session_id TEXT,
@@ -263,6 +265,16 @@ class Database:
                 },
             )
             self._ensure_columns(connection, "bookings", {"idempotency_key": "TEXT"})
+            self._ensure_columns(connection, "follow_up_tasks", {
+                "booking_cancelled": "INTEGER NOT NULL DEFAULT 0",
+                "is_test": "INTEGER",
+            })
+            # Keep the task origin even when old session logs are pruned.
+            connection.execute("""
+                UPDATE follow_up_tasks SET is_test = EXISTS(
+                    SELECT 1 FROM sessions WHERE id = follow_up_tasks.session_id AND mode = 'test_call'
+                ) WHERE is_test IS NULL
+            """)
             row = connection.execute("SELECT system_prompt FROM agents WHERE id = 'default'").fetchone()
             if row and row["system_prompt"] == LEGACY_DEFAULT_AGENT_SYSTEM_PROMPT:
                 connection.execute(
@@ -828,9 +840,10 @@ class Database:
                 """
                 INSERT INTO follow_up_tasks (
                   session_id, phone_call_id, status, priority, type, title, summary, caller_name, caller_phone,
-                  due_at, source_event, created_at, updated_at, completed_at
+                  due_at, source_event, created_at, updated_at, completed_at, is_test
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        EXISTS(SELECT 1 FROM sessions WHERE id = ? AND mode = 'test_call'))
                 """,
                 (
                     session_id,
@@ -847,6 +860,7 @@ class Database:
                     now,
                     now,
                     now if status == "done" else None,
+                    session_id,
                 ),
             )
             task_id = int(cursor.lastrowid)
@@ -914,20 +928,27 @@ class Database:
             ).fetchone()
         return dict(row) if row else None
 
-    def list_follow_up_tasks(self, limit: int = 100, status: str | None = None) -> list[dict[str, Any]]:
+    def list_follow_up_tasks(self, limit: int = 100, status: str | None = None, *, include_open: bool = False) -> list[dict[str, Any]]:
         query = """
                 SELECT id, session_id, phone_call_id, status, priority, type, title, summary, caller_name, caller_phone,
-                       due_at, source_event, created_at, updated_at, completed_at
+                       due_at, source_event, created_at, updated_at, completed_at, booking_cancelled, is_test,
+                       EXISTS(SELECT 1 FROM reservations WHERE task_id = follow_up_tasks.id) AS has_reservation
                 FROM follow_up_tasks
                 """
         params: list[Any] = []
         if status:
             query += " WHERE status = ?"
             params.append(status)
-        query += " ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, created_at DESC LIMIT ?"
+        query += " ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, created_at DESC, id DESC LIMIT ?"
         with self.open_connection() as connection:
+            if include_open and not status:
+                # Open tasks sort first, so expand the history window only when necessary.
+                limit = max(limit, connection.execute(
+                    "SELECT count(*) FROM follow_up_tasks WHERE status IN ('new','in_progress')"
+                ).fetchone()[0])
             rows = connection.execute(query, (*params, limit)).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row, booking_cancelled=bool(row["booking_cancelled"]),
+                     has_reservation=bool(row["has_reservation"]), is_test=bool(row["is_test"])) for row in rows]
 
     def update_follow_up_task_status(self, task_id: int, status: str) -> dict[str, Any]:
         now = utc_now()

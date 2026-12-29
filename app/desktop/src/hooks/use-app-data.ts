@@ -291,6 +291,7 @@ export function useAppData() {
   const [appLogs, setAppLogs] = useState<AppLogRecord[]>([]);
   const [phoneCalls, setPhoneCalls] = useState<PhoneCallRecord[]>([]);
   const [followUpTasks, setFollowUpTasks] = useState<FollowUpTask[]>([]);
+  const [tasksAvailable, setTasksAvailable] = useState(false);
   const [logWindow, setLogWindow] = useState<LogTimeWindow>("24h");
   const [localAnalytics, setLocalAnalytics] = useState<LocalAnalytics | null>(null);
   const [voicePreviewCache, setVoicePreviewCache] = useState<VoicePreviewCache>(emptyVoicePreviewCache);
@@ -566,6 +567,7 @@ export function useAppData() {
   const syncFollowUpTasks = useCallback(
     (tasks: FollowUpTask[], options: { prime?: boolean } = {}) => {
       setFollowUpTasks(tasks);
+      setTasksAvailable(true);
 
       if (options.prime || !followUpNotificationsPrimedRef.current) {
         followUpNotificationsPrimedRef.current = true;
@@ -641,7 +643,7 @@ export function useAppData() {
         api.toolCalls(undefined, 300, since),
         api.appLogs(undefined, 300, since),
         api.phoneCalls(undefined, 200, since),
-        api.followUpTasks().catch(() => ({ tasks: [] })),
+        api.followUpTasks().catch(() => null),
         api.businessProfile(),
         api.businessHours().catch(() => ({ config: defaultBusinessHours, status: defaultBusinessHoursStatus })),
         api.businessInfoSections().catch(() => ({ sections: defaultBusinessInfoSections })),
@@ -671,7 +673,8 @@ export function useAppData() {
       setToolCalls(toolCallList.tool_calls);
       setAppLogs(appLogList.logs);
       setPhoneCalls(phoneCallList.phone_calls);
-      syncFollowUpTasks(followUpTaskList.tasks, { prime: !hasLoadedAllRef.current });
+      if (followUpTaskList) syncFollowUpTasks(followUpTaskList.tasks, { prime: !hasLoadedAllRef.current });
+      else setTasksAvailable(false);
       setVoicePreviewCache(previewCache);
       setEvaluationScenarios(evaluationScenarioList.scenarios);
       setEvaluationRuns(evaluationRunList.runs);
@@ -788,9 +791,7 @@ export function useAppData() {
     const refreshTasks = () => {
       api.followUpTasks()
         .then((result) => syncFollowUpTasks(result.tasks))
-        .catch(() => {
-          // The backend health loop already owns user-visible offline state.
-        });
+        .catch(() => setTasksAvailable(false));
     };
 
     const refresh = window.setInterval(refreshTasks, FOLLOW_UP_TASK_REFRESH_MS);
@@ -1051,6 +1052,12 @@ export function useAppData() {
     await api.deleteFollowUpTask(id);
   }, []);
 
+  function updateBookingState(id: number, confirmed: boolean) {
+    setFollowUpTasks((tasks) => tasks.map((task) => task.id === id
+      ? { ...task, has_reservation: confirmed, booking_cancelled: !confirmed }
+      : task));
+  }
+
   return {
     status,
     backendHealth,
@@ -1069,6 +1076,8 @@ export function useAppData() {
     appLogs,
     phoneCalls,
     followUpTasks,
+    tasksAvailable,
+    updateBookingState,
     logWindow,
     localAnalytics,
     voicePreviewCache,

@@ -3,15 +3,20 @@ import { Check, Clipboard, Clock, FileText, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { BookingEditor } from "./booking-editor";
+import { inQueue, type InboxTarget } from "./queues";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMessage, useI18n } from "@/lib/i18n";
+import { businessDateFormat } from "@/lib/format";
 import type { FollowUpTask, PhoneCallRecord, SessionRecord, ToolCallRecord, TranscriptRecord } from "@/lib/types";
 
 export function InboxView({
+  target,
+  timeZone,
+  onBookingChange,
   phoneCalls,
   sessions,
   tasks,
@@ -23,6 +28,9 @@ export function InboxView({
   onInProgress,
   onOpenSession,
 }: {
+  target?: InboxTarget;
+  timeZone: string;
+  onBookingChange: (id: number, confirmed: boolean) => void;
   phoneCalls: PhoneCallRecord[];
   sessions: SessionRecord[];
   tasks: FollowUpTask[];
@@ -35,13 +43,16 @@ export function InboxView({
   onOpenSession: (sessionId: string) => void;
 }) {
   const { language, t } = useI18n();
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(target?.taskId ?? null);
   const [statusFilter, setStatusFilter] = useState("open");
-  const [typeFilter, setTypeFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState<string>(target?.queue ?? "all");
   const taskTypes = useMemo(() => Array.from(new Set(tasks.map((task) => task.type))).sort(), [tasks]);
   const filteredTasks = useMemo(
     () =>
       tasks.filter((task) => {
+        if (typeFilter === "pendingBookings" || typeFilter === "pendingCallbacks" || typeFilter === "requests") {
+          return inQueue(task, typeFilter);
+        }
         const statusMatches =
           statusFilter === "all" ||
           (statusFilter === "open" ? task.status !== "done" && task.status !== "dismissed" : task.status === statusFilter);
@@ -83,7 +94,10 @@ export function InboxView({
       <Separator />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <Select value={statusFilter} onValueChange={(value) => {
+            setStatusFilter(value);
+            if (target && typeFilter === target.queue) setTypeFilter("all");
+          }}>
             <SelectTrigger className="w-full sm:w-48">
               <SelectValue placeholder={t("inbox.statusFilter", "Status")} />
             </SelectTrigger>
@@ -96,15 +110,19 @@ export function InboxView({
               <SelectItem value="dismissed">{formatTaskLabel("dismissed")}</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <Select value={typeFilter} onValueChange={(value) => {
+            setTypeFilter(value);
+            if (target && value === target.queue) setStatusFilter("open");
+          }}>
             <SelectTrigger className="w-full sm:w-56">
               <SelectValue placeholder={t("inbox.typeFilter", "Type")} />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("inbox.filterAllTypes", "All Types")}</SelectItem>
+              {target && <SelectItem value={target.queue}>{t(`dashboard.${target.queue}`)}</SelectItem>}
               {taskTypes.map((type) => (
                 <SelectItem key={type} value={type}>
-                  {formatTaskLabel(type)}
+                  {t(`analytics.task.${type}`, formatTaskLabel(type))}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -118,6 +136,7 @@ export function InboxView({
         </p>
       </div>
       <TaskTable
+        timeZone={timeZone}
         emptyMessage={t("inbox.emptyFiltered", "No follow-up tasks match these filters.")}
         onComplete={onComplete}
         onDelete={onDelete}
@@ -131,7 +150,7 @@ export function InboxView({
             <>
               <SheetHeader>
                 <SheetTitle>{selectedTask.title}</SheetTitle>
-                <SheetDescription>{formatTaskLabel(selectedTask.type)}</SheetDescription>
+                <SheetDescription>{t(`analytics.task.${selectedTask.type}`, formatTaskLabel(selectedTask.type))}</SheetDescription>
               </SheetHeader>
               <div className="mt-6 flex-1 space-y-6 overflow-y-auto pr-1">
                 <section className="space-y-2">
@@ -143,7 +162,9 @@ export function InboxView({
                   <p className="rounded-lg bg-muted p-4 text-sm leading-relaxed text-muted-foreground">{selectedTask.summary}</p>
                 </section>
 
-                {selectedTask.type === "booking_request" && <BookingEditor key={selectedTask.id} task={selectedTask} />}
+                {selectedTask.type === "booking_request" && (
+                  <BookingEditor key={selectedTask.id} task={selectedTask} onChange={onBookingChange} />
+                )}
                 <section className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoBlock label={t("inbox.caller", "Caller")} value={selectedTask.caller_name || t("inbox.guest", "Guest")} />
                   <InfoBlock label={t("inbox.phone", "Phone")} value={selectedTask.caller_phone || selectedPhoneCall?.from_number || "-"} />
@@ -225,6 +246,7 @@ export function InboxView({
 }
 
 function TaskTable({
+  timeZone,
   emptyMessage,
   onComplete,
   onDelete,
@@ -233,13 +255,15 @@ function TaskTable({
   title,
 }: {
   emptyMessage: string;
+  timeZone: string;
   onComplete: (id: number) => void;
   onDelete: (id: number) => void;
   onSelect: (id: number) => void;
   tasks: FollowUpTask[];
   title: string;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const timestamp = businessDateFormat(language, timeZone, {dateStyle: "medium", timeStyle: "short"});
 
   return (
     <section className="space-y-3">
@@ -279,7 +303,7 @@ function TaskTable({
                       <Badge tone={task.status === "new" ? "cyan" : "neutral"}>{formatTaskLabel(task.status)}</Badge>
                     </div>
                   </TableCell>
-                  <TableCell>{new Date(task.created_at).toLocaleString()}</TableCell>
+                  <TableCell>{timestamp.format(new Date(task.created_at))}</TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-2">
                       {task.status !== "done" && (
