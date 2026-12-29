@@ -81,7 +81,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type Staff = { name: string; department: string; phone: string; start: string; end: string };
-export type Reservation = { event_id: string; start: string; end: string; calendar_id: string };
+export type Reservation = { task_id: number; event_id: string; start: string; end: string; calendar_id: string };
+export type CalendarBooking = Pick<FollowUpTask, "id" | "caller_name" | "caller_phone" | "title" | "summary" | "is_test">
+  & Pick<Reservation, "event_id" | "start" | "end">;
 export const api = {
   setCallLimit: (minutes: number) => request<{ minutes: number }>("/call-limit", {
     method: "PUT", body: JSON.stringify({minutes}),
@@ -90,6 +92,10 @@ export const api = {
   saveCalendar: (id: string, credentials: string) => request<{ id: string }>("/calendar/google", {
     method: "PUT", body: JSON.stringify({ id, credentials }),
   }),
+  schedule: (start: string, end: string) =>
+    request<{ bookings: CalendarBooking[] }>(`/reservations?${new URLSearchParams({ start, end })}`),
+  createBooking: (data: { name: string; phone: string; notes: string; start: string; end: string; sms: boolean }) =>
+    request<{ booking: Reservation; sms: string }>("/reservations", { method: "POST", body: JSON.stringify(data) }),
   reservation: (id: number) => request<{ booking: Reservation | null }>(`/reservations/${id}`),
   manageBooking: (id: number, data: { version: string; start: string; end: string; cancel: boolean; sms: boolean }) =>
     request<{ booking: Reservation | null; sms: string }>(`/reservations/${id}`, { method: "PUT", body: JSON.stringify(data) }),

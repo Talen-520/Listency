@@ -12,7 +12,7 @@ from voice_agent.storage.database import Database
 
 class ReservationTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.db = Database(Path(tmp.name) / "db")
         self.ids = [self.db.create_follow_up_task(type="booking_request", title=name, summary="",
@@ -23,6 +23,48 @@ class ReservationTests(unittest.TestCase):
 
     def change(self, index=0, **changes):
         return calendar.manage(self.db, self.env, self.ids[index], main.BookingChange(**(self.times | changes)))
+
+    def test_schedule_overlap_and_offsets(self):
+        saved = self.change()["booking"]
+        def window(start, end):
+            return calendar.schedule(self.db, "2099-03-02T" + start, "2099-03-02T" + end)
+
+        self.assertEqual(window("09:00Z", "10:00Z"), [])
+        self.assertEqual(window("11:00Z", "12:00Z"), [])
+        self.assertEqual(window("12:30+02:00", "13:30+02:00")[0]["id"], self.ids[0])
+        self.change(version=saved["event_id"], cancel=True)
+        self.assertEqual(window("10:00Z", "11:00Z"), [])
+        for end in ("bad", "2099-03-03T00:00", "2099-03-02T10:00Z", "2099-03-12T00:00Z"):
+            with self.assertRaises(HTTPException) as error:
+                calendar.schedule(self.db, self.times["start"], end)
+            self.assertEqual(error.exception.status_code, 400)
+
+    def test_dst_week_and_invalid_manual_request(self):
+        self.assertEqual(calendar.schedule(self.db, "2026-10-26T00:00-04:00", "2026-11-02T00:00-05:00"), [])
+        with patch.object(main, "db", self.db), patch.object(main, "env_store", self.env):
+            for name, times in (("  ", self.times), ("Kim", dict(start="bad", end="bad"))):
+                with self.assertRaises(HTTPException) as error:
+                    main.create_reservation(main.ManualBooking(name=name, **times))
+                self.assertEqual(error.exception.status_code, 400)
+            self.assertEqual(len(self.db.list_follow_up_tasks()), 2)
+
+    def test_manual_booking_across_midnight_outside_recent_inbox(self):
+        times = dict(start="2099-03-01T23:45Z", end="2099-03-02T00:30Z")
+        entry = main.ManualBooking(name=" Kim ", notes="Consultation", **times)
+        with patch.object(main, "db", self.db), patch.object(main, "env_store", self.env):
+            result = main.create_reservation(entry)
+            self.assertEqual(result["sms"], "off")
+            task_id = result["booking"]["task_id"]
+            self.assertEqual(self.db.get_follow_up_task(task_id)["status"], "done")
+            with self.assertRaises(HTTPException) as conflict:
+                main.create_reservation(entry)
+            self.assertEqual(conflict.exception.status_code, 409)
+            self.assertEqual(len(self.db.list_follow_up_tasks()), 3)
+            for _ in range(101):
+                self.db.create_follow_up_task(type="booking_request", title="other", summary="")
+            rows = main.calendar_schedule("2099-03-02T00:00Z", "2099-03-03T00:00Z")["bookings"]
+            self.assertEqual([(row["id"], row["caller_name"]) for row in rows], [(task_id, "Kim")])
+            self.assertNotIn("remote_id", rows[0])
 
     def test_conflict_version_and_cancellation(self):
         saved = self.change()["booking"]

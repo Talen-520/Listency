@@ -94,6 +94,11 @@ reached an AI session, not all attempts at your carrier or resolved issues.
 Pending bookings and callbacks include earlier days. Select a count to open
 the matching Inbox queue or a recent request to review its details.
 
+The development **Calendar** shows confirmed Listency bookings by day or week.
+Select a free slot to add a booking, or open **Pending bookings** to confirm a
+caller’s request. Drag to reschedule or resize an appointment, then review and
+save the new time. Select a booking to cancel it.
+
 ## Quick Start
 
 For users:

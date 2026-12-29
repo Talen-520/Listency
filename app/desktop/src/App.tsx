@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/app/app-shell";
@@ -22,6 +22,8 @@ import { useRealtimeTest } from "@/hooks/use-realtime-test";
 import { useSessionDetail } from "@/hooks/use-session-detail";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+
+const CalendarView = lazy(() => import("@/features/calendar/calendar-view"));
 
 export function App() {
   const { t, language } = useI18n();
@@ -90,6 +92,20 @@ export function App() {
             sessions={data.sessions}
             readinessChecks={data.readinessChecks}
           />
+        );
+      case "calendar":
+        return (
+          <Suspense fallback={<p className="text-sm text-muted-foreground">{t("common.loading")}</p>}>
+            <CalendarView
+              tasks={data.followUpTasks}
+              timeZone={data.businessHoursStatus.timezone}
+              onBookingChange={data.updateBookingState}
+              onSettings={() => {
+                setSettingsSection("calendar");
+                setView("settings");
+              }}
+            />
+          </Suspense>
         );
       case "inbox":
         return (

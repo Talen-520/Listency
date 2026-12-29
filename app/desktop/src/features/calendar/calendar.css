@@ -1,0 +1,60 @@
+.booking-calendar .fc {
+  --fc-border-color: hsl(var(--border));
+  --fc-page-bg-color: hsl(var(--background));
+  --fc-today-bg-color: hsl(var(--muted) / 0.55);
+  --fc-highlight-color: rgb(13 148 136 / 14%);
+  --fc-event-bg-color: #dcf5ef;
+  --fc-event-text-color: #11594f;
+  --fc-event-border-color: #0d9488;
+  --fc-now-indicator-color: #e24a44;
+  font-size: 0.875rem;
+}
+
+.dark .booking-calendar .fc {
+  --fc-event-bg-color: #153c37;
+  --fc-event-text-color: #b6f4e4;
+}
+
+.booking-calendar .fc .fc-scrollgrid,
+.booking-calendar .fc .fc-scrollgrid-section > td:last-child,
+.booking-calendar .fc .fc-scrollgrid-section > th:last-child {
+  border-width: 0;
+}
+
+.booking-calendar .fc .fc-col-header-cell {
+  background: hsl(var(--background));
+  border-bottom: 1px solid hsl(var(--border));
+  color: hsl(var(--muted-foreground));
+  font-weight: 500;
+  padding: 0.65rem 0;
+}
+
+.booking-calendar .fc .fc-col-header-cell.fc-day-today .fc-col-header-cell-cushion {
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+  border-radius: 999px;
+  padding-inline: 0.65rem;
+}
+
+.booking-calendar .fc .fc-timegrid-slot {
+  height: 2rem;
+}
+
+.booking-calendar .fc .fc-timegrid-slot-label-cushion {
+  color: hsl(var(--muted-foreground));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 0.75rem;
+}
+
+.booking-calendar .fc .fc-timegrid-event {
+  border-width: 0 0 0 3px;
+  border-radius: 5px;
+  padding: 1px;
+  cursor: pointer;
+}
+
+.booking-calendar .fc .fc-timegrid-event:hover,
+.booking-calendar .fc .fc-timegrid-event:focus-visible {
+  outline: 1px solid var(--fc-event-border-color);
+}

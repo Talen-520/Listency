@@ -1043,6 +1043,39 @@ def connect_calendar(update: GoogleConfig):
     return reservations.configure_calendar(db, update.id.strip(), update.credentials)
 
 
+class ManualBooking(BaseModel):
+    name: str
+    phone: str = ""
+    notes: str = ""
+    start: str
+    end: str
+    sms: bool = False
+
+
+@app.get("/reservations")
+def calendar_schedule(start: str, end: str):
+    return {"bookings": reservations.schedule(db, start, end)}
+
+
+@app.post("/reservations")
+def create_reservation(update: ManualBooking):
+    name = update.name.strip()
+    if not name:
+        raise HTTPException(400, "Customer name is required.")
+    with reservations.lock:
+        task = db.create_follow_up_task(
+            type="booking_request", status="done", title=name, caller_name=name,
+            caller_phone=update.phone.strip(), summary=update.notes.strip(), source_event="manual_booking",
+        )
+        try:
+            change = BookingChange(start=update.start, end=update.end, sms=update.sms)
+            return reservations.manage(db, env_store, task["id"], change)
+        except HTTPException:
+            if not reservations.reservation(db, task["id"]):
+                db.delete_follow_up_task(task["id"])
+            raise
+
+
 @app.get("/reservations/{task_id}")
 def get_reservation(task_id: int):
     return {"booking": reservations.reservation(db, task_id)}

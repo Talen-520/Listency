@@ -73,8 +73,12 @@ up to 60). Longer calls can increase provider usage.
    to make changes to events. In Settings, enter the Calendar ID and select the
    service account JSON key. The key is stored in plaintext in local SQLite.
    Do not share the file or database. Disconnecting does not revoke the key.
-3. In Inbox, open a booking request, set start and end in the displayed
-   timezone, and confirm. Reopen the request to reschedule or cancel. A
+3. Open a request in **Inbox** or **Calendar > Pending bookings**, set start
+   and end in the displayed business timezone (computer time if unset), and
+   confirm. To book directly, select a time range in **Calendar** and enter
+   the customer name. Drag a booking to move it or drag its bottom edge to
+   change its duration. Review and save the proposed time, or close the panel
+   to discard it. Open a booking to cancel it and confirm the cancellation. A
    connected calendar receives an event with the booking ID and times.
    Existing local bookings remain local. Reconnect the original calendar
    to manage its bookings. Disconnecting leaves existing events in place.
@@ -85,7 +89,8 @@ up to 60). Longer calls can increase provider usage.
 
 Listency handles one booking at a time per time slot, not multiple rooms or
 staff calendars. Google busy events filter candidate slots. This is not a
-two-way background sync. Make changes in Inbox and verify Google Calendar
+two-way background sync: the day and week views show Listency reservations,
+not unrelated Google events. Make changes in Calendar or Inbox and verify Google Calendar
 before retrying after a network error. Marking an Inbox task done or dismissed
 does not cancel the booking.
 

@@ -3,7 +3,7 @@ import json
 import re
 from contextlib import nullcontext
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import RLock
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -111,6 +111,25 @@ def available_candidates(db, slots):
                 continue
             result.append(slot)
     return result
+
+
+def schedule(db: Database, start: str, end: str):
+    # Use the actual offsets at both boundaries: a DST week can last 169 hours.
+    try:
+        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
+        if not a.tzinfo or not b.tzinfo or not timedelta(0) < b - a <= timedelta(days=8):
+            raise ValueError
+        bounds = (b.astimezone(UTC).isoformat(), a.astimezone(UTC).isoformat())
+    except (ValueError, OverflowError):
+        raise HTTPException(400, "Choose a calendar range of up to eight days with timezone offsets.") from None
+    with db.open_connection() as conn:
+        rows = conn.execute(
+            """SELECT t.id, t.caller_name, t.caller_phone, t.title, t.summary, t.is_test,
+                      r.start, r.end, r.event_id
+               FROM reservations r JOIN follow_up_tasks t ON t.id = r.task_id
+               WHERE r.start < ? AND r.end > ? ORDER BY r.start, t.id""", bounds,
+        )
+        return [dict(row) for row in rows]
 
 
 def reservation(db: Database, task_id: int):
