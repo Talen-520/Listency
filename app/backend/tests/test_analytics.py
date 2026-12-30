@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import voice_agent.main as main
@@ -31,6 +31,58 @@ class LocalAnalyticsTest(unittest.TestCase):
             self.assertEqual(calls["answered"], 2)
             self.assertEqual(calls["hourly"], [1, 2] + [0] * 22)
             self.assertEqual(calls["timezone"], "America/New_York")
+            report = build_local_analytics(db, now=now)
+            self.assertEqual(report["hourly"][1], 2)
+            self.assertEqual(report["trend"][10:12], [1, 1])
+            self.assertEqual(report["timezone"], "America/New_York")
+
+    def test_rolling_comparison_windows_and_empty_buckets(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db = Database(Path(tmp) / "db")
+            now = datetime(2026, 7, 1, 12, 25, tzinfo=UTC)
+            for hours in (0, 1, 24, 25, 48, 49, 168, 336, 720, 1440, 1441, -1):
+                call = db.create_phone_call("twilio", str(hours))
+                with db.open_connection() as conn:
+                    conn.execute("UPDATE phone_calls SET started_at=? WHERE id=?",
+                                 ((now - timedelta(hours=hours)).isoformat(), call))
+            for window, length, total, previous in [("24h", 24, 3, 2), ("7d", 7, 7, 1), ("30d", 30, 9, 1)]:
+                report = build_local_analytics(db, window, now=now)
+                self.assertEqual(len(report["trend"]), length)
+                self.assertEqual(sum(report["trend"]), total)
+                self.assertEqual(sum(report["hourly"]), total)
+                self.assertEqual(report["calls"]["total"], total)
+                self.assertEqual(report["previous"]["calls"]["total"], previous)
+                self.assertEqual(sum(report["previous"]["trend"]), previous)
+                self.assertEqual(report["previous"]["generated_at"], report["since"])
+                self.assertIsNone(report["bookings"]["conversion_rate"])
+            self.assertEqual(build_local_analytics(db, now=now)["trend"], [1] + [0] * 22 + [2])
+
+    def test_booking_conversion_uses_request_cohort_and_current_reservation(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db = Database(Path(tmp) / "db")
+            now = datetime(2026, 7, 1, 12, tzinfo=UTC)
+            db.create_session("mic", "openai", "test_call", "completed", "")
+            db.add_tool_call("create_booking", {}, {}, "completed", "mic")
+            with db.open_connection() as conn:
+                conn.execute("UPDATE tool_calls SET started_at = ?", (now.isoformat(),))
+            for label in ("confirmed", "cancelled", "pending", "manual_booking", "mic", "older", "future"):
+                task = db.create_follow_up_task(type="booking_request", title=label, summary="",
+                    session_id="mic" if label == "mic" else None, source_event=label)
+                age = {"older": 30, "future": -1}.get(label, 4)
+                with db.open_connection() as conn:
+                    conn.execute("UPDATE follow_up_tasks SET created_at=?, booking_cancelled=? WHERE id=?",
+                                 ((now - timedelta(hours=age)).isoformat(), label == "cancelled", task["id"]))
+                    if label not in ("cancelled", "pending"):
+                        conn.execute("INSERT INTO reservations VALUES (?, '2099-11-02', '2099-11-03', ?, '', '')",
+                                     (task["id"], label))
+            report = build_local_analytics(db, now=now)
+            self.assertEqual(report["bookings"], {"requests": 3, "confirmed": 1, "conversion_rate": 33.3})
+            self.assertEqual(report["highlights"]["booking_requests"], 3)
+            self.assertEqual(report["tools"]["total"], 0)
+            self.assertEqual(report["previous"]["bookings"]["conversion_rate"], 100)
+            with db.open_connection() as conn:
+                conn.execute("DELETE FROM reservations WHERE event_id = 'confirmed'")
+            self.assertEqual(build_local_analytics(db, now=now)["bookings"]["conversion_rate"], 0)
 
     def test_inbox_includes_older_open_work_beyond_history_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,6 +122,8 @@ class LocalAnalyticsTest(unittest.TestCase):
             db.add_tool_call("transfer_call", {"target": "old"}, {"status": "logged"}, "completed", "old-session")
 
             with db.open_connection() as connection:
+                connection.execute("UPDATE follow_up_tasks SET created_at = ?", (now.isoformat(),))
+                connection.execute("UPDATE tool_calls SET started_at = ?", (now.isoformat(),))
                 connection.execute(
                     """
                     UPDATE phone_calls

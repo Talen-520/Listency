@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from sqlite3 import Connection
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,13 +39,17 @@ TASK_TYPES = [
 ]
 
 
-def build_daily_calls(db: Database, *, now: datetime | None = None) -> dict[str, Any]:
-    current = (now or datetime.now(UTC)).astimezone(UTC)
+def _business_zone(db: Database) -> ZoneInfo | None:
     name = db.get_business_hours()["timezone"]
     try:
-        zone = ZoneInfo(name) if name else None
+        return ZoneInfo(name) if name else None
     except (ZoneInfoNotFoundError, ValueError):
-        zone = None
+        return None
+
+
+def build_daily_calls(db: Database, *, now: datetime | None = None) -> dict[str, Any]:
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    zone = _business_zone(db)
     local = current.astimezone(zone)
     # A naive midnight uses the computer's local timezone, including DST at midnight.
     midnight = datetime.combine(local.date(), datetime.min.time(), tzinfo=zone).astimezone(UTC)
@@ -69,18 +74,51 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
         raise ValueError(f"Unsupported analytics window: {window}")
 
     current = (now or datetime.now(tz=UTC)).astimezone(UTC)
-    since = current - WINDOWS[window]
-    since_iso = since.isoformat()
+    zone = _business_zone(db)
+    with db.open_connection() as conn:
+        conn.execute("BEGIN")
+        report = _period(conn, window, current, zone, include_end=True)
+        report["previous"] = _period(conn, window, current - WINDOWS[window], zone, include_end=False)
+    return report
 
-    calls = _phone_calls_since(db, since_iso)
-    tasks = _follow_up_tasks_since(db, since_iso)
-    tool_calls = _tool_calls_since(db, since_iso)
+
+def _period(conn: Connection, window: str, current: datetime, zone: ZoneInfo | None, *, include_end: bool):
+    since = current - WINDOWS[window]
+    bounds = (since.isoformat(), current.isoformat())
+    # The shared boundary belongs to the newer period only.
+    upper = "<=" if include_end else "<"
+    calls = conn.execute(
+        f"""SELECT started_at, answered_at, session_id, status, ended_at, ended_reason
+            FROM phone_calls WHERE started_at >= ? AND started_at {upper} ?""", bounds,
+    )
+    tasks = conn.execute(
+        f"""SELECT t.status, t.type, r.task_id IS NOT NULL AND NOT t.booking_cancelled AS confirmed
+            FROM follow_up_tasks t LEFT JOIN reservations r ON r.task_id = t.id
+            WHERE t.created_at >= ? AND t.created_at {upper} ? AND t.is_test = 0
+              AND COALESCE(t.source_event, '') != 'manual_booking'""", bounds,
+    )
+    tool_calls = conn.execute(
+        f"""SELECT c.tool_name, c.status FROM tool_calls c
+            LEFT JOIN sessions s ON s.id = c.session_id
+            WHERE c.started_at >= ? AND c.started_at {upper} ?
+              AND COALESCE(s.mode, '') != 'test_call'""", bounds,
+    )
+    # Trend bins measure elapsed time. Hourly bins combine repeated local hours.
+    trend = [0] * (24 if window == "24h" else WINDOWS[window].days)
+    step = WINDOWS[window] / len(trend)
+    hourly = [0] * 24
 
     call_outcomes = {key: 0 for key in OUTCOME_KEYS}
     durations = []
     answered = 0
     active = 0
-    for call in calls:
+    for row in calls:
+        call = dict(row)
+        started = _parse_timestamp(call["started_at"])
+        if started is None:
+            continue
+        trend[min(len(trend) - 1, (started - since) // step)] += 1
+        hourly[started.astimezone(zone).hour] += 1
         outcome = _call_outcome(call)
         call_outcomes[outcome] = call_outcomes.get(outcome, 0) + 1
         if call.get("answered_at") or call.get("session_id"):
@@ -93,18 +131,22 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
 
     task_statuses: dict[str, int] = {"new": 0, "in_progress": 0, "done": 0, "dismissed": 0}
     task_types = {key: 0 for key in TASK_TYPES}
+    confirmed = 0
     for task in tasks:
-        status = str(task.get("status") or "unknown")
+        status = task["status"] or "unknown"
         task_statuses[status] = task_statuses.get(status, 0) + 1
-        task_type = str(task.get("type") or "unknown")
+        task_type = task["type"] or "unknown"
         task_types[task_type] = task_types.get(task_type, 0) + 1
+        if task_type == "booking_request" and task["confirmed"]:
+            confirmed += 1
+    requests = task_types["booking_request"]
 
     tool_counts: dict[str, int] = {}
     tool_failures = 0
     for tool_call in tool_calls:
-        tool_name = str(tool_call.get("tool_name") or "unknown")
+        tool_name = tool_call["tool_name"] or "unknown"
         tool_counts[tool_name] = tool_counts.get(tool_name, 0) + 1
-        if str(tool_call.get("status") or "") != "completed":
+        if tool_call["status"] != "completed":
             tool_failures += 1
 
     provider_failure_outcomes = (
@@ -116,10 +158,18 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
 
     return {
         "window": window,
-        "since": since_iso,
+        "since": since.isoformat(),
         "generated_at": current.isoformat(),
+        "timezone": zone.key if zone else "",
+        "trend": trend,
+        "hourly": hourly,
+        "bookings": {
+            "requests": requests,
+            "confirmed": confirmed,
+            "conversion_rate": round(100 * confirmed / requests, 1) if requests else None,
+        },
         "calls": {
-            "total": len(calls),
+            "total": sum(trend),
             "answered": answered,
             "active": active,
             "failed_or_error": (
@@ -132,7 +182,7 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
             "by_outcome": call_outcomes,
         },
         "tasks": {
-            "total": len(tasks),
+            "total": sum(task_statuses.values()),
             "open": task_statuses.get("new", 0) + task_statuses.get("in_progress", 0),
             "completed": task_statuses.get("done", 0),
             "dismissed": task_statuses.get("dismissed", 0),
@@ -140,7 +190,7 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
             "by_type": task_types,
         },
         "tools": {
-            "total": len(tool_calls),
+            "total": sum(tool_counts.values()),
             "failed": tool_failures,
             "by_tool": tool_counts,
         },
@@ -154,51 +204,6 @@ def build_local_analytics(db: Database, window: str = "24h", *, now: datetime | 
             "provider_failures": max(task_types.get("provider_failure", 0), provider_failure_outcomes),
         },
     }
-
-
-def _phone_calls_since(db: Database, since: str) -> list[dict[str, Any]]:
-    with db.open_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, provider, provider_call_id, provider_stream_id, session_id, from_number, to_number,
-                   business_hours_status, business_hours_policy, business_hours_mode, business_hours_reason,
-                   status, started_at, answered_at, ended_at, ended_reason, error_message
-            FROM phone_calls
-            WHERE started_at >= ?
-            ORDER BY started_at DESC
-            """,
-            (since,),
-        ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def _follow_up_tasks_since(db: Database, since: str) -> list[dict[str, Any]]:
-    with db.open_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, session_id, phone_call_id, status, priority, type, title, summary, caller_name, caller_phone,
-                   due_at, source_event, created_at, updated_at, completed_at
-            FROM follow_up_tasks
-            WHERE created_at >= ?
-            ORDER BY created_at DESC
-            """,
-            (since,),
-        ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def _tool_calls_since(db: Database, since: str) -> list[dict[str, Any]]:
-    with db.open_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, session_id, tool_name, input_json, output_json, status, started_at, ended_at, error_message
-            FROM tool_calls
-            WHERE started_at >= ?
-            ORDER BY started_at DESC
-            """,
-            (since,),
-        ).fetchall()
-    return [dict(row) for row in rows]
 
 
 def _call_outcome(call: dict[str, Any]) -> str:

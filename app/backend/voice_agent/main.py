@@ -406,7 +406,7 @@ def daily_calls() -> dict[str, Any]:
 @app.get("/analytics")
 async def local_analytics(window: str = "24h") -> dict[str, Any]:
     try:
-        return {"analytics": build_local_analytics(db, window)}
+        return {"analytics": await asyncio.to_thread(build_local_analytics, db, window)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

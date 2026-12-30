@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { AppShell } from "@/app/app-shell";
 import { navItems, type View } from "@/app/navigation";
 import { AgentView } from "@/features/agent/agent-view";
-import { AnalyticsView } from "@/features/analytics/analytics-view";
 import { BusinessView } from "@/features/business/business-view";
 import { DashboardView } from "@/features/dashboard/dashboard-view";
 import { SetupGuide } from "@/features/dashboard/setup-guide";
@@ -24,6 +23,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 const CalendarView = lazy(() => import("@/features/calendar/calendar-view"));
+const AnalyticsView = lazy(() => import("@/features/analytics/analytics-view"));
 
 export function App() {
   const { t, language } = useI18n();
@@ -275,11 +275,9 @@ export function App() {
         );
       case "analytics":
         return (
-          <AnalyticsView
-            analytics={data.localAnalytics}
-            window={data.logWindow}
-            onWindowChange={data.setLogWindow}
-          />
+          <Suspense fallback={<p className="text-sm text-muted-foreground">{t("common.loading")}</p>}>
+            <AnalyticsView online={data.backendHealth.available} />
+          </Suspense>
         );
       case "logs":
         return (

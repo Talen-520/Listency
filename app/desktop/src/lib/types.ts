@@ -133,10 +133,20 @@ export type DailyCalls = {
   timezone: string;
 };
 
-export type LocalAnalytics = {
+export type LocalAnalytics = AnalyticsPeriod & { previous: AnalyticsPeriod };
+
+export type AnalyticsPeriod = {
   window: LogTimeWindow;
   since: string;
   generated_at: string;
+  timezone: string;
+  trend: number[];
+  hourly: number[];
+  bookings: {
+    requests: number;
+    confirmed: number;
+    conversion_rate: number | null;
+  };
   calls: {
     total: number;
     answered: number;

@@ -107,6 +107,12 @@ individual scenarios. Open a saved run to review tool calls and follow-up tasks
 or retry failed checks. Each check uses isolated sample data. These checks do
 not call customers, contact AI providers, or grade your agent’s live responses.
 
+In the development build, **Analytics** compares the last 24 hours, 7 days, or
+30 days with the preceding period of the same length. See call trends and peak
+hours in your business time zone. Booking conversion is the share of requests
+received in each period that are still confirmed. Cancellations count toward
+requests only. Tests and manually added bookings are excluded.
+
 ## Quick Start
 
 For users:
