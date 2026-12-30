@@ -223,6 +223,7 @@ class Database:
                 );
 
                 CREATE INDEX IF NOT EXISTS phone_calls_started_at ON phone_calls(started_at);
+                CREATE INDEX IF NOT EXISTS phone_calls_provider_id ON phone_calls(provider, provider_call_id);
 
                 CREATE TABLE IF NOT EXISTS follow_up_tasks (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -563,6 +564,35 @@ class Database:
                 ),
             )
             return int(cursor.lastrowid)
+
+    def record_missed_call(self, provider: str, sid: str, caller: str, destination: str, reason: str,
+                           *, error: str | None = None, business_hours: dict[str, Any] | None = None) -> None:
+        if not sid:
+            return
+        now = utc_now()
+        hours = business_hours or {}
+        # A stream that reached session startup already owns its call record and failure task.
+        # Serialize webhook retries so the call and callback task are committed together.
+        with self.open_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM phone_calls WHERE provider=? AND provider_call_id=?",
+                            (provider, sid)).fetchone():
+                return
+            call = conn.execute(
+                """INSERT INTO phone_calls (provider, provider_call_id, from_number, to_number, status,
+                       started_at, ended_at, ended_reason, error_message, business_hours_status,
+                       business_hours_policy, business_hours_mode, business_hours_reason)
+                   VALUES (?, ?, ?, ?, 'failed', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (provider, sid, caller, destination, now, now, reason, error, hours.get("status"),
+                 hours.get("active_policy"), hours.get("after_hours_mode"), hours.get("reason")),
+            )
+            conn.execute(
+                """INSERT INTO follow_up_tasks (phone_call_id, status, priority, type, title, summary,
+                       caller_phone, source_event, created_at, updated_at, is_test)
+                   VALUES (?, 'new', 'high', 'callback', 'Missed call', 'The call was not answered. Review for callback.',
+                           ?, 'missed_call', ?, ?, 0)""",
+                (call.lastrowid, caller, now, now),
+            )
 
     def attach_phone_session(self, phone_call_id: int, session_id: str) -> None:
         with self.open_connection() as connection:

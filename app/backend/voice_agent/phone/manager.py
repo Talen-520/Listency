@@ -250,6 +250,14 @@ class PhoneManager:
         # Only send the transfer outcome back to the voice model.
         return {"status": result["status"], "provider": provider_key}
 
+    def record_twilio_status(self, form: dict[str, str]) -> None:
+        sid = form.get("CallSid", "").strip()
+        status = form.get("CallStatus", "")
+        if not sid or form.get("Direction") != "inbound" or form.get("ParentCallSid"):
+            return
+        if status in {"busy", "no-answer", "failed", "canceled"}:
+            self.db.record_missed_call("twilio", sid, form.get("From", ""), form.get("To", ""), status)
+
     def record_dial_result(self, sid: str, outcome: str) -> None:
         if not sid:
             return

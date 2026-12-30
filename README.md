@@ -113,6 +113,12 @@ hours in your business time zone. Booking conversion is the share of requests
 received in each period that are still confirmed. Cancellations count toward
 requests only. Tests and manually added bookings are excluded.
 
+In the development build, **Settings → Notifications** lets you choose alerts
+for new booking requests, missed calls and staff follow-ups. Open an in-app
+alert to review the item in Inbox. Optional desktop alerts hide customer
+details and require Listency to be running. Missed calls depend on the phone
+provider notifying Listency; calls that never reach the app cannot be detected.
+
 ## Quick Start
 
 For users:

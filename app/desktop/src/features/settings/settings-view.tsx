@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { BadgeCheck, Bell, CheckCircle2, CircleAlert, CircleDashed, Download, ExternalLink, LifeBuoy, Loader2, PhoneCall, Play, PlugZap, RotateCcw, Square, Trash2 } from "lucide-react";
+import { BadgeCheck, Bell, CalendarClock, Inbox, PhoneMissed, CheckCircle2, CircleAlert, CircleDashed, Download, ExternalLink, LifeBuoy, Loader2, PhoneCall, Play, PlugZap, RotateCcw, Square, Trash2 } from "lucide-react";
 
 import { Field } from "@/components/field";
 import { ProviderBrandIcon } from "@/components/provider-brand-icon";
@@ -19,6 +19,7 @@ import { StaffDirectory } from "./staff-directory";
 import { GoogleCalendar } from "./google-calendar";
 import { VoiceHelp } from "@/features/settings/voice-help";
 import type { AppUpdaterController } from "@/hooks/use-app-updater";
+import type { MerchantNotifications } from "@/hooks/use-merchant-notifications";
 import { formatMessage, translateStatus, useI18n } from "@/lib/i18n";
 import { DEFAULT_OPENAI_REALTIME_MODEL, geminiLiveModelOptions } from "@/lib/models";
 import type { CalendarAvailability, CalendarAvailabilitySlot, PhoneStatus, PublicConfig, TwilioDebuggerAlert, VoicePreviewCache } from "@/lib/types";
@@ -531,8 +532,7 @@ export function SettingsView({
   twilioDebuggerAlerts,
   twilioDebuggerError,
   twilioDebuggerLoading,
-  desktopNotificationsEnabled,
-  desktopNotificationPermission,
+  notifications,
   openAiKey,
   geminiKey,
   providerChoice,
@@ -582,7 +582,6 @@ export function SettingsView({
   onTelnyxPhoneNumberChange,
   onPreviewVoice,
   onRefreshTwilioDebugger,
-  onDesktopNotificationsEnabledChange,
   onConnectPhone,
   onStopPhoneConnection,
   onSaveCalendarAvailability,
@@ -601,8 +600,7 @@ export function SettingsView({
   twilioDebuggerAlerts: TwilioDebuggerAlert[];
   twilioDebuggerError: string;
   twilioDebuggerLoading: boolean;
-  desktopNotificationsEnabled: boolean;
-  desktopNotificationPermission: NotificationPermission | "unsupported";
+  notifications: MerchantNotifications;
   openAiKey: string;
   geminiKey: string;
   providerChoice: string;
@@ -652,7 +650,6 @@ export function SettingsView({
   onTelnyxPhoneNumberChange: (value: string) => void;
   onPreviewVoice: (provider: string, voice: string) => Promise<void>;
   onRefreshTwilioDebugger: () => Promise<void>;
-  onDesktopNotificationsEnabledChange: (enabled: boolean) => Promise<void>;
   onConnectPhone: () => Promise<void>;
   onStopPhoneConnection: () => Promise<void>;
   onSaveCalendarAvailability: () => void;
@@ -1232,46 +1229,43 @@ export function SettingsView({
 
       <SettingsPanel section="notifications">
         <div className="pt-2">
-          <h2 className="text-lg font-semibold">{t("settings.notificationsTitle", "Notifications")}</h2>
-          <p className="text-sm text-muted-foreground">
-            {t("settings.notificationsDescription", "Show local desktop alerts when calls create work for the owner.")}
-          </p>
+          <h2 className="text-lg font-semibold">{t("settings.notificationsTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.notificationsDescription")}</p>
         </div>
-        <Separator />
-        <Card className="rounded-lg p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <Bell className="h-4 w-4" />
+        <div className="divide-y divide-border border-y border-border">
+          {notifications.categories.map((kind) => {
+            const Icon = { booking: CalendarClock, missed: PhoneMissed, review: Inbox }[kind];
+            const title = t("notifications." + kind);
+            return (
+              <div key={kind} className="flex items-center gap-4 py-5">
+                <Icon className="size-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3 className="text-sm font-medium">{title}</h3>
+                  <p className="text-sm text-muted-foreground">{t("notifications." + kind + "Body")}</p>
+                </div>
+                <Switch checked={notifications.enabled[kind]} aria-label={title}
+                  onCheckedChange={(checked) => notifications.toggle(kind, checked)} />
               </div>
-              <div className="min-w-0 space-y-1">
-                <h3 className="text-base font-semibold">{t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}</h3>
-                <p className="text-sm text-muted-foreground">
-                  {t(
-                    "settings.desktopNotificationsDescription",
-                    "Notify you when Listency captures a new booking, callback, customer request, or failure that needs review.",
-                  )}
-                </p>
-                {desktopNotificationPermission === "unsupported" && (
-                  <p className="text-sm text-destructive">
-                    {t("settings.notificationsUnsupported", "Desktop notifications are not available in this environment.")}
-                  </p>
-                )}
-                {desktopNotificationPermission === "denied" && (
-                  <p className="text-sm text-destructive">
-                    {t("settings.notificationsDenied", "Notifications are blocked. Enable them in your browser or system settings.")}
-                  </p>
-                )}
-              </div>
-            </div>
-            <Switch
-              checked={desktopNotificationsEnabled}
-              disabled={desktopNotificationPermission === "unsupported"}
-              aria-label={t("settings.desktopNotificationsTitle", "Follow-up Task Alerts")}
-              onCheckedChange={(checked) => void onDesktopNotificationsEnabledChange(checked)}
-            />
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-4">
+          <Bell className="size-5 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h3 className="text-sm font-medium">{t("settings.desktopNotificationsTitle")}</h3>
+            <p className="text-sm text-muted-foreground">{t("settings.desktopNotificationsDescription")}</p>
+            {notifications.access === "unsupported" && (
+              <p className="text-sm text-destructive">{t("settings.notificationsUnsupported")}</p>
+            )}
+            {notifications.access === "denied" && (
+              <p className="text-sm text-destructive">{t("settings.notificationsDenied")}</p>
+            )}
           </div>
-        </Card>
+          <Switch checked={notifications.desktop}
+            disabled={notifications.pending || notifications.access === "unsupported" || notifications.access === "denied"}
+            aria-label={t("settings.desktopNotificationsTitle")}
+            onCheckedChange={(checked) => void notifications.toggleDesktop(checked)} />
+        </div>
       </SettingsPanel>
 
       <SettingsPanel section="general">

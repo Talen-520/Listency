@@ -60,6 +60,7 @@ impl Drop for BackendProcess {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![backend_base_url])
         .on_window_event(|window, event| {

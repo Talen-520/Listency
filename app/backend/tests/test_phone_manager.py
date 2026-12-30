@@ -6,6 +6,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
+from voice_agent.analytics import build_local_analytics
 from voice_agent.config.env_store import EnvStore
 from voice_agent.phone.base import PhoneConfigError, PhoneProvisionResult
 from voice_agent.phone.manager import PhoneManager
@@ -72,6 +73,38 @@ def create_manager(root: Path, tunnel: TunnelStatus) -> tuple[PhoneManager, EnvS
 
 
 class PhoneManagerTest(unittest.IsolatedAsyncioTestCase):
+    def test_missed_inbound_calls_create_one_callback_per_sid(self):
+        with tempfile.TemporaryDirectory() as root:
+            manager, _, _ = create_manager(Path(root), TunnelStatus(mode="automatic", status="running"))
+            db = manager.db
+            form = {"Direction": "inbound", "From": "+15555551234", "To": "+15551234567"}
+            for status in ("busy", "no-answer", "failed", "canceled"):
+                for _ in range(2):
+                    manager.record_twilio_status({**form, "CallSid": status, "CallStatus": status})
+            self.assertEqual(len(db.list_phone_calls()), 4)
+            highlights = build_local_analytics(db)["highlights"]
+            self.assertEqual(highlights["callbacks"], 4)
+            self.assertEqual(highlights["provider_failures"], 1)
+            tasks = db.list_follow_up_tasks()
+            self.assertEqual(len(tasks), 4)
+            for task in tasks:
+                self.assertEqual(task["type"], "callback")
+                self.assertEqual(task["source_event"], "missed_call")
+                self.assertEqual(task["caller_phone"], form["From"])
+                self.assertIn(task["phone_call_id"], {row["id"] for row in db.list_phone_calls()})
+
+    def test_missed_call_ignores_other_legs_and_existing_sessions(self):
+        with tempfile.TemporaryDirectory() as root:
+            manager, _, _ = create_manager(Path(root), TunnelStatus(mode="automatic", status="running"))
+            db = manager.db
+            db.attach_phone_session(db.create_phone_call("twilio", "answered"), "session")
+            form = {"CallSid": "CA1", "Direction": "inbound", "CallStatus": "no-answer"}
+            for overrides in ({"CallSid": ""}, {"CallSid": "answered"}, {"Direction": "outbound-dial"},
+                              {"ParentCallSid": "parent"}, {"CallStatus": "ringing"}, {"CallStatus": "completed"}):
+                manager.record_twilio_status({**form, **overrides})
+            self.assertEqual(len(db.list_phone_calls()), 1)
+            self.assertEqual(db.list_follow_up_tasks(), [])
+
     def test_overnight_department_and_untrusted_target(self):
         with tempfile.TemporaryDirectory() as root:
             db = Database(Path(root) / "db")

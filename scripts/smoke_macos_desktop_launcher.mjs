@@ -17,7 +17,9 @@ const appBundle = path.join(
   "macos",
   "Listency.app",
 );
-const backendUrl = "http://127.0.0.1:8765/health";
+const port = Number(process.env.LISTENCY_SMOKE_PORT ?? 8765);
+assert(Number.isInteger(port) && port >= 8765 && port <= 8785, "Invalid Listency smoke port.");
+const backendUrl = `http://127.0.0.1:${port}/health`;
 const requestTimeoutMs = 2_000;
 const healthTimeoutMs = 90_000;
 const bundleIdentifier = "com.voiceagent.local";
@@ -102,7 +104,7 @@ async function waitForHealth(child) {
 
     try {
       const health = await fetchHealth();
-      if (health?.ok === true) {
+      if (health?.ok === true && health.service === "listency-backend") {
         return health;
       }
       lastError = new Error(`Unexpected health payload: ${JSON.stringify(health)}`);
@@ -233,7 +235,7 @@ try {
 } catch {
   // Expected: no backend should be running before Listency.app launches.
 }
-assert(!existingBackendHealthy, "Port 8765 is already serving Listency health before the macOS launcher smoke starts.");
+assert(!existingBackendHealthy, `Port ${port} is already serving a healthy backend before the macOS launcher smoke starts.`);
 
 const child = spawn("open", ["-n", "-W", appBundle], {
   cwd: path.dirname(appBundle),

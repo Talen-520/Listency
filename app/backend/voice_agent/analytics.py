@@ -112,6 +112,7 @@ def _period(conn: Connection, window: str, current: datetime, zone: ZoneInfo | N
     durations = []
     answered = 0
     active = 0
+    missed = 0
     for row in calls:
         call = dict(row)
         started = _parse_timestamp(call["started_at"])
@@ -120,6 +121,8 @@ def _period(conn: Connection, window: str, current: datetime, zone: ZoneInfo | N
         trend[min(len(trend) - 1, (started - since) // step)] += 1
         hourly[started.astimezone(zone).hour] += 1
         outcome = _call_outcome(call)
+        if outcome == "failed" and call["ended_reason"] in {"busy", "no-answer", "canceled", "not_ready"}:
+            missed += 1
         call_outcomes[outcome] = call_outcomes.get(outcome, 0) + 1
         if call.get("answered_at") or call.get("session_id"):
             answered += 1
@@ -201,7 +204,7 @@ def _period(conn: Connection, window: str, current: datetime, zone: ZoneInfo | N
             "unresolved_questions": task_types.get("unresolved_question", 0),
             "transfer_requests": max(tool_counts.get("transfer_call", 0), transfer_outcomes),
             "transfer_failures": task_types.get("transfer_failed", 0),
-            "provider_failures": max(task_types.get("provider_failure", 0), provider_failure_outcomes),
+            "provider_failures": max(task_types.get("provider_failure", 0), provider_failure_outcomes - missed),
         },
     }
 

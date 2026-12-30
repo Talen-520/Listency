@@ -219,7 +219,7 @@ export function BusinessOverview({
                           {task.caller_name || task.caller_phone || t("inbox.guest")}
                         </span>
                         <span className="block truncate text-muted-foreground">
-                          {t(`analytics.task.${task.type}`, task.title)} · {task.summary}
+                          {t(`analytics.task.${task.type}`, task.title)} · {task.source_event === "missed_call" ? t("notifications.missedSummary") : task.summary}
                         </span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end gap-1">

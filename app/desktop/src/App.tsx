@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/app/app-shell";
@@ -16,6 +16,7 @@ import { TestCallView } from "@/features/test-call/test-call-view";
 import { ToolsView } from "@/features/tools/tools-view";
 import { VoiceView } from "@/features/voice/voice-view";
 import { useAppData } from "@/hooks/use-app-data";
+import { useMerchantNotifications } from "@/hooks/use-merchant-notifications";
 import { useAppUpdater } from "@/hooks/use-app-updater";
 import { useRealtimeTest } from "@/hooks/use-realtime-test";
 import { useSessionDetail } from "@/hooks/use-session-detail";
@@ -31,6 +32,11 @@ export function App() {
   const [inboxTarget, setInboxTarget] = useState<InboxTarget>();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const data = useAppData();
+  const openTask = useCallback((taskId: number) => {
+    setInboxTarget({ queue: "requests", taskId });
+    setView("inbox");
+  }, []);
+  const notifications = useMerchantNotifications(data.followUpTasks, data.tasksAvailable, openTask);
   const updater = useAppUpdater({ hasActiveSession: Boolean(data.activeSession) });
   const realtime = useRealtimeTest({
     activeSession: data.activeSession,
@@ -138,8 +144,7 @@ export function App() {
             twilioDebuggerAlerts={data.twilioDebuggerAlerts}
             twilioDebuggerError={data.twilioDebuggerError}
             twilioDebuggerLoading={data.twilioDebuggerLoading}
-            desktopNotificationsEnabled={data.desktopNotificationsEnabled}
-            desktopNotificationPermission={data.desktopNotificationPermission}
+            notifications={notifications}
             openAiKey={data.openAiKey}
             geminiKey={data.geminiKey}
             providerChoice={data.providerChoice}
@@ -189,7 +194,6 @@ export function App() {
             onTelnyxPhoneNumberChange={data.setTelnyxPhoneNumber}
             onPreviewVoice={data.previewVoice}
             onRefreshTwilioDebugger={data.refreshTwilioDebugger}
-            onDesktopNotificationsEnabledChange={data.setDesktopNotificationsEnabled}
             onConnectPhone={() => data.runAction(data.connectPhone, t("toast.phoneConnected"), false)}
             onStopPhoneConnection={() => data.runAction(data.stopPhoneConnection, t("toast.phoneConnectionStopped"), false)}
             onSaveCalendarAvailability={() => void data.runAction(data.saveCalendarAvailability, t("calendar.saved"), false)}

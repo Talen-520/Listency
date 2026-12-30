@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Clipboard, Clock, FileText, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,13 @@ export function InboxView({
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(target?.taskId ?? null);
   const [statusFilter, setStatusFilter] = useState("open");
   const [typeFilter, setTypeFilter] = useState<string>(target?.queue ?? "all");
+  useEffect(() => {
+    if (target?.taskId) {
+      setSelectedTaskId(target.taskId);
+      setStatusFilter("open");
+      setTypeFilter(target.queue);
+    }
+  }, [target]);
   const taskTypes = useMemo(() => Array.from(new Set(tasks.map((task) => task.type))).sort(), [tasks]);
   const filteredTasks = useMemo(
     () =>
@@ -149,7 +156,7 @@ export function InboxView({
           {selectedTask && (
             <>
               <SheetHeader>
-                <SheetTitle>{selectedTask.title}</SheetTitle>
+                <SheetTitle>{selectedTask.source_event === "missed_call" ? t("notifications.missed") : selectedTask.title}</SheetTitle>
                 <SheetDescription>{t(`analytics.task.${selectedTask.type}`, formatTaskLabel(selectedTask.type))}</SheetDescription>
               </SheetHeader>
               <div className="mt-6 flex-1 space-y-6 overflow-y-auto pr-1">
@@ -159,7 +166,9 @@ export function InboxView({
                       ? { en: "Original request", zh: "原始预约请求", ja: "当初の予約リクエスト" }[language]
                       : t("inbox.summary", "Summary")}
                   </div>
-                  <p className="rounded-lg bg-muted p-4 text-sm leading-relaxed text-muted-foreground">{selectedTask.summary}</p>
+                  <p className="rounded-lg bg-muted p-4 text-sm leading-relaxed text-muted-foreground">
+                    {selectedTask.source_event === "missed_call" ? t("notifications.missedSummary") : selectedTask.summary}
+                  </p>
                 </section>
 
                 {selectedTask.type === "booking_request" && (
@@ -290,8 +299,10 @@ function TaskTable({
               tasks.map((task) => (
                 <TableRow key={task.id} className="cursor-pointer" onClick={() => onSelect(task.id)}>
                   <TableCell className="max-w-xl">
-                    <div className="font-medium">{task.title}</div>
-                    <div className="mt-1 line-clamp-2 text-sm text-muted-foreground">{task.summary}</div>
+                    <div className="font-medium">{task.source_event === "missed_call" ? t("notifications.missed") : task.title}</div>
+                    <div className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                      {task.source_event === "missed_call" ? t("notifications.missedSummary") : task.summary}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div>{task.caller_name || t("inbox.guest", "Guest")}</div>

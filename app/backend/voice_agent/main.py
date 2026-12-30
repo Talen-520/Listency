@@ -504,6 +504,7 @@ async def twilio_inbound(request: Request) -> Response:
     env = env_store.read()
     tunnel = public_tunnel_manager.status(env)
     if tunnel.status != "running" or not tunnel.public_ws_url:
+        db.record_missed_call("twilio", form.get("CallSid", ""), form.get("From", ""), form.get("To", ""), "not_ready")
         return Response(
             '<?xml version="1.0" encoding="UTF-8"?><Response><Say>Listency phone connection is not ready.</Say><Hangup /></Response>',
             media_type="application/xml",
@@ -522,6 +523,7 @@ async def twilio_inbound(request: Request) -> Response:
 @app.post("/phone/twilio/status")
 async def twilio_status(request: Request) -> dict[str, Any]:
     form = await signed_twilio_form(request)
+    phone_manager.record_twilio_status(form)
     db.add_log(
         "info",
         "twilio_call_status",
@@ -581,14 +583,10 @@ async def telnyx_webhook(request: Request) -> dict[str, Any]:
                 to_number=to_number,
             )
         except PhoneConfigError as exc:
-            phone_call_id = db.create_phone_call(
-                "telnyx",
-                call_control_id,
-                from_number,
-                to_number,
-                business_hours=resolve_business_hours(db.get_business_hours()),
+            db.record_missed_call(
+                "telnyx", call_control_id, from_number, to_number, EndReason.PROVIDER_ERROR,
+                error=str(exc), business_hours=resolve_business_hours(db.get_business_hours()),
             )
-            db.update_phone_call_status(phone_call_id, "failed", ended_reason=EndReason.PROVIDER_ERROR, error_message=str(exc))
             db.add_log(
                 "error",
                 "telnyx_answer_failed",
