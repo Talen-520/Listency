@@ -36,7 +36,11 @@ export function App() {
     setInboxTarget({ queue: "requests", taskId });
     setView("inbox");
   }, []);
-  const notifications = useMerchantNotifications(data.followUpTasks, data.tasksAvailable, openTask);
+  const openPhone = useCallback(() => {
+    setSettingsSection("phone");
+    setView("settings");
+  }, []);
+  const notifications = useMerchantNotifications(data.followUpTasks, data.tasksAvailable, openTask, data.phoneStatus, openPhone);
   const updater = useAppUpdater({ hasActiveSession: Boolean(data.activeSession) });
   const realtime = useRealtimeTest({
     activeSession: data.activeSession,
@@ -164,10 +168,6 @@ export function App() {
             twilioAuthToken={data.twilioAuthToken}
             twilioPhoneNumber={data.twilioPhoneNumber}
             twilioPhoneNumberSid={data.twilioPhoneNumberSid}
-            telnyxApiKey={data.telnyxApiKey}
-            telnyxCallControlAppId={data.telnyxCallControlAppId}
-            telnyxApplicationName={data.telnyxApplicationName}
-            telnyxPhoneNumber={data.telnyxPhoneNumber}
             voicePreviewCache={data.voicePreviewCache}
             onOpenAiKeyChange={data.setOpenAiKey}
             onGeminiKeyChange={data.setGeminiKey}
@@ -188,10 +188,6 @@ export function App() {
             onTwilioAuthTokenChange={data.setTwilioAuthToken}
             onTwilioPhoneNumberChange={data.setTwilioPhoneNumber}
             onTwilioPhoneNumberSidChange={data.setTwilioPhoneNumberSid}
-            onTelnyxApiKeyChange={data.setTelnyxApiKey}
-            onTelnyxCallControlAppIdChange={data.setTelnyxCallControlAppId}
-            onTelnyxApplicationNameChange={data.setTelnyxApplicationName}
-            onTelnyxPhoneNumberChange={data.setTelnyxPhoneNumber}
             onPreviewVoice={data.previewVoice}
             onRefreshTwilioDebugger={data.refreshTwilioDebugger}
             onConnectPhone={() => data.runAction(data.connectPhone, t("toast.phoneConnected"), false)}

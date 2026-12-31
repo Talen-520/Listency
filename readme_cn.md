@@ -118,9 +118,7 @@ AI 接听率指本机记录的电话中接入 AI 会话的比例，不代表运�
 4. 选择 provider、模型和声音。
 5. 填写 Business Info，然后选择或编辑 Agent prompt。你可以为不同通话流程保存多个 agent。
 6. 点击右上角 `Start` 启动 Runtime，按钮会切换为 `Stop`。
-7. 真实来电必须连接一个电话 provider。第一版正式发布推荐使用 [Twilio](https://www.twilio.com)：在 Settings 中填写 Twilio Account SID、Auth Token 和电话号码，点击 `Connect Phone`，然后拨打配置好的号码测试。
-
-Telnyx 目前仍属于 experimental，不建议在第一版正式发布中用于 production。
+7. 如需接听真实来电，在 **设置 > 电话连接** 中填写 [Twilio](https://www.twilio.com) Account SID、Auth Token 和电话号码，点击「连接电话」，等待就绪后拨打该号码测试。
 
 ### 未签名版本的信任提示
 
@@ -170,7 +168,7 @@ pnpm run dev:web
 
 ## 当前状态
 
-Listency 处于第一版 unsigned 公开发布阶段。推荐电话路径是 Twilio；Telnyx 仍为 experimental，后续版本可能移除或重新设计。
+公开版本未签名。开发版仅支持 Twilio。在自动模式下点击「连接电话」后，Listency 会在隧道异常时自动重启，地址变化时更新 Twilio Webhook，持续失败时提醒商家。详见[电话自动恢复](docs/PHONE_SETUP.md#automatic-recovery)。
 
 ## 工作方式
 

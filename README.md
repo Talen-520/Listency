@@ -130,13 +130,8 @@ For users:
 4. Choose a provider, model, and voice.
 5. Fill in Business Info, then choose or edit an Agent prompt. You can save multiple agents for different call flows.
 6. Start Runtime by clicking the top-right `Start` button. It will turn into `Stop`.
-7. Connect a phone provider for real inbound calls. Twilio is the recommended
-   path for the first public release: add your Twilio Account SID, Auth Token,
-   and phone number in Settings, click "Connect Phone", then call the configured
-   number.
-
-Telnyx remains experimental and is not recommended for production use in the
-first public release.
+7. For real calls, enter your Twilio Account SID, Auth Token, and phone number in
+   **Settings > Phone**. Click **Connect Phone**, wait for **Ready**, then call the number.
 
 ### Unsigned Release Trust Prompts
 
@@ -192,9 +187,10 @@ See [Development](docs/DEVELOPMENT.md) for the full local workflow.
 
 ## Current Status
 
-Listency is in its first public unsigned release stage. The recommended phone
-path is Twilio; Telnyx remains experimental and may be removed or redesigned in
-a later release.
+Public builds are unsigned. The development version supports Twilio only.
+After **Connect Phone** in automatic mode, Listency restarts failed tunnels,
+updates Twilio when the address changes and alerts you if retries keep failing.
+See [Phone recovery](docs/PHONE_SETUP.md#automatic-recovery) for limits.
 
 ## How It Works
 

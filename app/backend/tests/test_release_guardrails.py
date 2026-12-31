@@ -15,6 +15,31 @@ from voice_agent.core.voice_preview import VoicePreviewService
 
 
 class ReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retired_phone_provider_is_disabled_and_has_no_routes(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = EnvStore(Path(root) / ".env", Path(root) / ".env.example")
+            store.path.write_text("PHONE_PROVIDER=telnyx\nTELNYX_API_KEY=old-secret\nPHONE_LAST_PROVISIONED_URL=https://old.example\n")
+            public = store.read_public()
+            self.assertEqual(public["PHONE_PROVIDER"], "none")
+            self.assertEqual(public["PHONE_LAST_PROVISIONED_URL"], "")
+            self.assertNotIn("TELNYX_API_KEY", public)
+            with self.assertRaises(ValueError):
+                main.EnvUpdate(phone_provider="telnyx")
+            self.assertFalse(any("telnyx" in route.path for route in main.app.routes))
+
+    async def test_changed_number_stops_recovery_and_invalidates_provisioning(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = EnvStore(Path(root) / ".env", Path(root) / ".env.example")
+            store.write({"PHONE_PROVIDER": "twilio", "TWILIO_PHONE_NUMBER_SID": "PNold",
+                         "PHONE_LAST_PROVISIONED_URL": "https://old.example"})
+            with patch.object(main, "env_store", store), patch.object(main.phone_manager, "stop_connection") as stop:
+                await main.patch_config(main.EnvUpdate(phone_transfer_target="+15551234567"))
+                stop.assert_not_awaited()
+                await main.patch_config(main.EnvUpdate(twilio_phone_number="+15551234568"))
+                stop.assert_awaited_once()
+                self.assertEqual(store.read()["PHONE_LAST_PROVISIONED_URL"], "")
+                self.assertEqual(store.read()["TWILIO_PHONE_NUMBER_SID"], "")
+
     async def test_settings_section_saves_leave_other_fields_untouched(self):
         with tempfile.TemporaryDirectory() as root:
             store = EnvStore(Path(root) / ".env", Path(root) / ".env.example")

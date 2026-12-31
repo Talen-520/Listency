@@ -133,10 +133,6 @@ export const api = {
     twilio_auth_token: string;
     twilio_phone_number: string;
     twilio_phone_number_sid: string;
-    telnyx_api_key: string;
-    telnyx_call_control_app_id: string;
-    telnyx_application_name: string;
-    telnyx_phone_number: string;
   }) =>
     request<PublicConfig>("/config", {
       method: "PATCH",

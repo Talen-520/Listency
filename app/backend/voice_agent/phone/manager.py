@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -9,7 +10,6 @@ from voice_agent.core.remediation import phone_session_start_remediation, transf
 from voice_agent.phone.staff import resolve_number
 from voice_agent.core.session_manager import SessionManager
 from voice_agent.phone.base import PhoneConfigError, PhoneProviderAdapter, PhoneProvisionResult
-from voice_agent.phone.telnyx import TelnyxPhoneAdapter
 from voice_agent.phone.twilio import TwilioPhoneAdapter
 from voice_agent.storage.database import Database
 from voice_agent.tunnel import PublicTunnelManager, TunnelStatus
@@ -29,8 +29,16 @@ class PhoneManager:
         self.tunnel_manager = tunnel_manager
         self.providers: dict[str, PhoneProviderAdapter] = {
             "twilio": TwilioPhoneAdapter(),
-            "telnyx": TelnyxPhoneAdapter(),
         }
+        self._connection_lock = asyncio.Lock()
+        self._monitor: asyncio.Task[None] | None = None
+        self._stopping = False
+        self._failures = 0
+        self._unready = 0
+        self._stage = ""
+        self._retry_delay = 0
+        self._incident = 0
+        self._webhook_pending = False
 
     def status(self) -> dict[str, Any]:
         env = self.env_store.read()
@@ -63,8 +71,17 @@ class PhoneManager:
             "provider_ready": provider_ready,
             "provider_error": provider_error,
             "connection": tunnel.public_dict(),
+            "recovery": {
+                "enabled": self._monitor is not None,
+                "state": "failed" if self._failures >= 3 else "retrying" if self._stage else "idle",
+                "stage": self._stage,
+                "failures": self._failures,
+                "delay_seconds": self._retry_delay,
+                "incident": self._incident,
+            },
             "configured": bool(
                 provider_ready
+                and not self._stage
                 and tunnel.status == "running"
                 and last_provisioned_url
                 and last_provisioned_url == tunnel.public_base_url
@@ -82,37 +99,118 @@ class PhoneManager:
         }
 
     async def start_connection(self) -> dict[str, Any]:
-        env = self.env_store.read()
-        tunnel = await self.tunnel_manager.start(env)
-        return {"connection": tunnel.public_dict(), "phone": self.status()}
+        async with self._connection_lock:
+            tunnel = await self.tunnel_manager.start(self.env_store.read())
+            return {"connection": tunnel.public_dict(), "phone": self.status()}
 
     async def stop_connection(self) -> dict[str, Any]:
-        tunnel = await self.tunnel_manager.stop()
-        return {"connection": tunnel.public_dict(), "phone": self.status()}
+        self._stopping = True
+        async with self._connection_lock:
+            try:
+                # Only cancel a sleeping monitor. A running worker must finish before teardown.
+                if self._monitor:
+                    self._monitor.cancel()
+                    await asyncio.gather(self._monitor, return_exceptions=True)
+                    self._monitor = None
+                self._reset_recovery()
+                tunnel = await self.tunnel_manager.stop()
+                return {"connection": tunnel.public_dict(), "phone": self.status()}
+            finally:
+                self._stopping = False
 
     async def connect(self) -> dict[str, Any]:
-        env = self.env_store.read()
-        provider_key = self._provider_key(env)
-        if provider_key == "none":
-            raise PhoneConfigError("Choose Twilio or Telnyx before connecting phone calls.")
-        tunnel = await self.tunnel_manager.start(env)
-        if tunnel.status != "running":
-            raise PhoneConfigError(tunnel.message or "Phone connection is not ready.")
-        result = await self._provision_with_tunnel(env, provider_key, tunnel)
-        return {"connection": tunnel.public_dict(), "result": result.public_dict(), "phone": self.status()}
+        async with self._connection_lock:
+            env = self.env_store.read()
+            provider_key = self._provider_key(env)
+            if provider_key != "twilio":
+                raise PhoneConfigError("Choose Twilio before connecting phone calls.")
+            self._provider(provider_key).validate_config(env)
+            automatic = env["PHONE_CONNECTION_MODE"] == "automatic"
+            self._reset_recovery()
+            try:
+                tunnel = await self._start_tunnel(env)
+                result = await self._provision_with_tunnel(env, provider_key, tunnel)
+            except Exception as exc:
+                if automatic and not self._stopping:
+                    self._record_failure()
+                else:
+                    self._reset_recovery()
+                raise PhoneConfigError(str(exc)) from exc
+            finally:
+                if automatic and not self._monitor and not self._stopping:
+                    self._monitor = asyncio.create_task(self._watch_connection())
+            self._reset_recovery()
+            return {"connection": tunnel.public_dict(), "result": result.public_dict(), "phone": self.status()}
 
     async def provision(self) -> dict[str, Any]:
-        env = self.env_store.read()
-        provider_key = self._provider_key(env)
-        if provider_key == "none":
-            raise PhoneConfigError("Choose Twilio or Telnyx before connecting phone calls.")
-        tunnel = self.tunnel_manager.status(env)
-        if tunnel.status != "running":
-            tunnel = await self.tunnel_manager.start(env)
-        if tunnel.status != "running":
+        return await self.connect()
+
+    async def _start_tunnel(self, env: dict[str, str]) -> TunnelStatus:
+        self._stage = "tunnel"
+        tunnel = await self.tunnel_manager.start(env)
+        if self._stopping or tunnel.status != "running":
             raise PhoneConfigError(tunnel.message or "Phone connection is not ready.")
-        result = await self._provision_with_tunnel(env, provider_key, tunnel)
-        return {"result": result.public_dict(), "phone": self.status()}
+        return tunnel
+
+    def _reset_recovery(self) -> None:
+        self._failures = self._unready = self._retry_delay = 0
+        self._stage = ""
+        self._webhook_pending = False
+
+    def _record_failure(self) -> None:
+        self._failures += 1
+        self._retry_delay = min(60, 5 * 2 ** min(self._failures - 1, 4))
+        if self._failures == 3:
+            self._incident += 1
+            self.db.add_log("error", "phone_recovery_failed", "Phone service unavailable. Retrying automatically.",
+                            {"stage": self._stage})
+
+    async def _watch_connection(self) -> None:
+        while True:
+            await asyncio.sleep(self._retry_delay or 5)
+            await self._monitor_tick()
+            if self._monitor is None:
+                return
+
+    async def _monitor_tick(self) -> None:
+        async with self._connection_lock:
+            if self._stopping or not self._monitor:
+                return
+            try:
+                env = self.env_store.read()
+                if env["PHONE_PROVIDER"] != "twilio" or env["PHONE_CONNECTION_MODE"] != "automatic":
+                    await self.tunnel_manager.stop()
+                    self._monitor = None
+                    self._reset_recovery()
+                    return
+                await self._check_connection(env)
+            except Exception:
+                if not self._stopping:
+                    self._stage = self._stage or "tunnel"
+                    self._record_failure()
+
+    async def _check_connection(self, env: dict[str, str]) -> None:
+        tunnel = self.tunnel_manager.status(env)
+        if tunnel.status == "running" and not await self.tunnel_manager.ready():
+            self._stage = "tunnel"
+            self._unready += 1
+            # Let cloudflared reconnect to the edge first; never tear down a live phone session.
+            sessions = self.session_manager.active_sessions if self.session_manager else {}
+            if self._unready < 3 or any(s.phone_provider for s in sessions.values()):
+                self._record_failure()
+                return
+            await self.tunnel_manager.stop()
+            tunnel = self.tunnel_manager.status(env)
+        self._unready = 0
+        if self._stopping:
+            return
+        if tunnel.status != "running":
+            tunnel = await self._start_tunnel(env)
+        if tunnel.public_base_url != env["PHONE_LAST_PROVISIONED_URL"] or self._webhook_pending:
+            await self._provision_with_tunnel(env, "twilio", tunnel)
+        if self._stage:
+            self.db.add_log("info", "phone_recovered", "Phone service is ready.")
+        self._reset_recovery()
 
     async def _provision_with_tunnel(
         self,
@@ -120,6 +218,8 @@ class PhoneManager:
         provider_key: str,
         tunnel: TunnelStatus,
     ) -> PhoneProvisionResult:
+        self._stage = "webhook"
+        self._webhook_pending = True
         try:
             result = await self._provider(provider_key).provision(env, tunnel)
         except Exception as exc:
@@ -245,8 +345,6 @@ class PhoneManager:
                 source_event="transfer_call_failed",
             )
             raise
-        if provider_key != "twilio":
-            self.db.update_phone_call_status(int(phone_call["id"]), "transferring")
         # Only send the transfer outcome back to the voice model.
         return {"status": result["status"], "provider": provider_key}
 

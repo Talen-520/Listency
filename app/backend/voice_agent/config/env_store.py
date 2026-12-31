@@ -34,10 +34,6 @@ ENV_DEFAULTS: dict[str, str] = {
     "TWILIO_AUTH_TOKEN": "",
     "TWILIO_PHONE_NUMBER": "",
     "TWILIO_PHONE_NUMBER_SID": "",
-    "TELNYX_API_KEY": "",
-    "TELNYX_CALL_CONTROL_APP_ID": "",
-    "TELNYX_APPLICATION_NAME": "Listency",
-    "TELNYX_PHONE_NUMBER": "",
 }
 
 
@@ -99,7 +95,12 @@ class EnvStore:
     def read(self) -> dict[str, str]:
         values = dict(ENV_DEFAULTS)
         if self.path.exists():
-            values.update(_parse_env(self.path.read_text(encoding="utf-8")))
+            saved = _parse_env(self.path.read_text(encoding="utf-8"))
+            values.update({key: value for key, value in saved.items() if key in ENV_DEFAULTS})
+        if values["PHONE_PROVIDER"] not in {"none", "twilio"}:
+            values["PHONE_PROVIDER"] = "none"
+            values["PHONE_LAST_PROVISIONED_URL"] = ""
+            values["PHONE_LAST_PROVISIONED_AT"] = ""
         if values.get("OPENAI_REALTIME_MODEL", "").strip() in LEGACY_OPENAI_REALTIME_DEFAULT_MODELS:
             values["OPENAI_REALTIME_MODEL"] = DEFAULT_OPENAI_REALTIME_MODEL
         if values.get("GEMINI_LIVE_MODEL", "").strip() in LEGACY_GEMINI_LIVE_DEFAULT_MODELS:
@@ -130,14 +131,9 @@ class EnvStore:
             "TWILIO_AUTH_TOKEN": mask_secret(values.get("TWILIO_AUTH_TOKEN", "")),
             "TWILIO_PHONE_NUMBER": values.get("TWILIO_PHONE_NUMBER", ""),
             "TWILIO_PHONE_NUMBER_SID": mask_secret(values.get("TWILIO_PHONE_NUMBER_SID", "")),
-            "TELNYX_API_KEY": mask_secret(values.get("TELNYX_API_KEY", "")),
-            "TELNYX_CALL_CONTROL_APP_ID": values.get("TELNYX_CALL_CONTROL_APP_ID", ""),
-            "TELNYX_APPLICATION_NAME": values.get("TELNYX_APPLICATION_NAME", "Listency"),
-            "TELNYX_PHONE_NUMBER": values.get("TELNYX_PHONE_NUMBER", ""),
             "has_openai_key": bool(values.get("OPENAI_API_KEY")),
             "has_gemini_key": bool(values.get("GEMINI_API_KEY")),
             "has_twilio_auth_token": bool(values.get("TWILIO_AUTH_TOKEN")),
-            "has_telnyx_api_key": bool(values.get("TELNYX_API_KEY")),
             "env_path": str(self.path),
         }
 

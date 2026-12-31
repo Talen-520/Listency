@@ -55,14 +55,9 @@ const emptyConfig: PublicConfig = {
   TWILIO_AUTH_TOKEN: "",
   TWILIO_PHONE_NUMBER: "",
   TWILIO_PHONE_NUMBER_SID: "",
-  TELNYX_API_KEY: "",
-  TELNYX_CALL_CONTROL_APP_ID: "",
-  TELNYX_APPLICATION_NAME: "Listency",
-  TELNYX_PHONE_NUMBER: "",
   has_openai_key: false,
   has_gemini_key: false,
   has_twilio_auth_token: false,
-  has_telnyx_api_key: false,
   env_path: "",
 };
 
@@ -288,10 +283,6 @@ export function useAppData() {
   const [twilioAuthToken, setTwilioAuthToken] = useState("");
   const [twilioPhoneNumber, setTwilioPhoneNumber] = useState("");
   const [twilioPhoneNumberSid, setTwilioPhoneNumberSid] = useState("");
-  const [telnyxApiKey, setTelnyxApiKey] = useState("");
-  const [telnyxCallControlAppId, setTelnyxCallControlAppId] = useState("");
-  const [telnyxApplicationName, setTelnyxApplicationName] = useState("Listency");
-  const [telnyxPhoneNumber, setTelnyxPhoneNumber] = useState("");
   const [now, setNow] = useState(Date.now());
   const hasLoadedAllRef = useRef(false);
   const isLoadingAllRef = useRef(false);
@@ -431,6 +422,8 @@ export function useAppData() {
         detail:
           phoneStatus.provider === "none"
             ? t("readiness.phoneOptional")
+            : phoneStatus.recovery?.enabled && phoneStatus.recovery.state !== "idle"
+              ? t(phoneStatus.recovery.state === "failed" ? "phone.recoveryFailed" : "phone.reconnecting")
             : phoneStatus.last_call_status === "failed" && phoneStatus.last_call_error
               ? phoneStatus.last_call_error
             : phoneStatus.configured
@@ -453,6 +446,8 @@ export function useAppData() {
     phoneStatus.last_call_error,
     phoneStatus.last_call_status,
     phoneStatus.provider,
+    phoneStatus.recovery?.enabled,
+    phoneStatus.recovery?.state,
     selectedProvider?.display_name,
     selectedProviderReady,
     status.background_status,
@@ -588,10 +583,6 @@ export function useAppData() {
       setTwilioAuthToken("");
       setTwilioPhoneNumber(cfg.TWILIO_PHONE_NUMBER || "");
       setTwilioPhoneNumberSid("");
-      setTelnyxApiKey("");
-      setTelnyxCallControlAppId(cfg.TELNYX_CALL_CONTROL_APP_ID || "");
-      setTelnyxApplicationName(cfg.TELNYX_APPLICATION_NAME || "Listency");
-      setTelnyxPhoneNumber(cfg.TELNYX_PHONE_NUMBER || "");
       hasLoadedAllRef.current = true;
       return true;
     } catch (err) {
@@ -675,6 +666,29 @@ export function useAppData() {
     return () => window.clearInterval(refresh);
   }, [backendHealth.available, syncFollowUpTasks]);
 
+  useEffect(() => {
+    if (!backendHealth.available || config.PHONE_PROVIDER !== "twilio") return;
+    let cancelled = false;
+    let pending = false;
+    const timer = window.setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await api.phoneStatus();
+        // Don't overwrite a newer Connect/Stop result or reset unsaved settings.
+        if (!cancelled) setPhoneStatus((current) => current === phoneStatus ? next : current);
+      } catch {
+        // Backend health is monitored separately. Keep the last known phone state.
+      } finally {
+        pending = false;
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [backendHealth.available, config.PHONE_PROVIDER, phoneStatus]);
+
   const runAction = useCallback(
     async (action: () => Promise<unknown>, message: string, refresh = true) => {
       try {
@@ -756,16 +770,11 @@ export function useAppData() {
       twilio_auth_token: twilioAuthToken,
       twilio_phone_number: twilioPhoneNumber,
       twilio_phone_number_sid: twilioPhoneNumberSid,
-      telnyx_api_key: telnyxApiKey,
-      telnyx_call_control_app_id: telnyxCallControlAppId,
-      telnyx_application_name: telnyxApplicationName,
-      telnyx_phone_number: telnyxPhoneNumber,
     });
     setConfig(saved);
     setTwilioAccountSid("");
     setTwilioAuthToken("");
     setTwilioPhoneNumberSid("");
-    setTelnyxApiKey("");
     setPhoneStatus(await api.phoneStatus());
   }, [
     cloudflaredBin,
@@ -774,10 +783,6 @@ export function useAppData() {
     phonePublicBaseUrl,
     phoneRealtimeProvider,
     phoneTransferTarget,
-    telnyxApiKey,
-    telnyxApplicationName,
-    telnyxCallControlAppId,
-    telnyxPhoneNumber,
     twilioAccountSid,
     twilioAuthToken,
     twilioPhoneNumber,
@@ -786,8 +791,13 @@ export function useAppData() {
 
   const connectPhone = useCallback(async () => {
     await savePhone();
-    const connected = await api.connectPhone();
-    setPhoneStatus(connected.phone);
+    try {
+      const connected = await api.connectPhone();
+      setPhoneStatus(connected.phone);
+    } catch (error) {
+      await api.phoneStatus().then(setPhoneStatus).catch(() => {});
+      throw error;
+    }
   }, [savePhone]);
 
   const stopPhoneConnection = useCallback(async () => {
@@ -964,10 +974,6 @@ export function useAppData() {
     twilioAuthToken,
     twilioPhoneNumber,
     twilioPhoneNumberSid,
-    telnyxApiKey,
-    telnyxCallControlAppId,
-    telnyxApplicationName,
-    telnyxPhoneNumber,
     activeSession,
     remainingSeconds,
     selectedProviderReady,
@@ -1023,9 +1029,5 @@ export function useAppData() {
     setTwilioAuthToken,
     setTwilioPhoneNumber,
     setTwilioPhoneNumberSid,
-    setTelnyxApiKey,
-    setTelnyxCallControlAppId,
-    setTelnyxApplicationName,
-    setTelnyxPhoneNumber,
   };
 }

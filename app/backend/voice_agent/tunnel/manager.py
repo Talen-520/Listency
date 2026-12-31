@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -58,10 +60,14 @@ class PublicTunnelManager:
         self._public_base_url = ""
         self._last_message = ""
         self._reader_thread: threading.Thread | None = None
+        self._metrics_port = 0
+        self._manual_stopped = False
 
     def status(self, env: dict[str, str]) -> TunnelStatus:
         mode = (env.get("PHONE_CONNECTION_MODE") or "automatic").strip().lower()
         if mode == "manual":
+            if self._manual_stopped:
+                return TunnelStatus(mode="manual", status="stopped", provider="manual")
             public_base_url = _normalize_base_url(env.get("PHONE_PUBLIC_BASE_URL", ""))
             if not public_base_url:
                 return TunnelStatus(
@@ -78,7 +84,8 @@ class PublicTunnelManager:
                 provider="manual",
             )
 
-        if self._process and self._process.poll() is None and self._public_base_url:
+        process = self._process
+        if process and process.poll() is None and self._public_base_url:
             return TunnelStatus(
                 mode="automatic",
                 status="running",
@@ -86,11 +93,11 @@ class PublicTunnelManager:
                 public_ws_url=_ws_url(self._public_base_url),
                 message="Automatic secure connection is running.",
             )
-        if self._process and self._process.poll() is not None:
+        if process and process.poll() is not None and self._process is process:
             self._process = None
             self._public_base_url = ""
             self._reader_thread = None
-            self._last_message = "Automatic secure connection stopped unexpectedly. Click Connect Phone to reconnect."
+            self._last_message = "Automatic secure connection stopped unexpectedly."
         return TunnelStatus(
             mode="automatic",
             status="stopped",
@@ -100,11 +107,28 @@ class PublicTunnelManager:
     async def start(self, env: dict[str, str]) -> TunnelStatus:
         mode = (env.get("PHONE_CONNECTION_MODE") or "automatic").strip().lower()
         if mode == "manual":
+            self._manual_stopped = False
             return self.status(env)
         return await asyncio.to_thread(self._start_cloudflared, env)
 
     async def stop(self) -> TunnelStatus:
+        self._manual_stopped = True
         return await asyncio.to_thread(self._stop_process)
+
+    async def ready(self) -> bool:
+        return await asyncio.to_thread(self._ready)
+
+    def _ready(self) -> bool:
+        if not self._metrics_port:
+            return False
+        conn = http.client.HTTPConnection("127.0.0.1", self._metrics_port, timeout=2)
+        try:
+            conn.request("GET", "/ready")
+            return conn.getresponse().status == 200
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
 
     def public_host(self, env: dict[str, str]) -> str:
         status = self.status(env)
@@ -127,24 +151,32 @@ class PublicTunnelManager:
             self._last_message = "Automatic connection needs cloudflared bundled with the app or installed on PATH."
             return TunnelStatus(mode="automatic", status="missing_connector", message=self._last_message)
 
-        self._public_base_url = ""
+        self._stop_process()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self._metrics_port = sock.getsockname()[1]
         self._last_message = "Starting automatic secure connection..."
-        self._process = subprocess.Popen(
-            [binary, "tunnel", "--url", self.local_url, "--no-autoupdate"],
+        process = subprocess.Popen(
+            [binary, "tunnel", "--url", self.local_url, "--no-autoupdate",
+             "--metrics", f"127.0.0.1:{self._metrics_port}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             text=True,
+            errors="replace",
             bufsize=1,
         )
-        self._reader_thread = threading.Thread(target=self._read_cloudflared_output, daemon=True)
+        self._process = process
+        self._reader_thread = threading.Thread(target=self._read_cloudflared_output, args=(process,), daemon=True)
         self._reader_thread.start()
 
-        deadline = time.time() + 25
-        while time.time() < deadline:
-            if self._process.poll() is not None:
-                self._last_message = self._last_message or "Automatic connection stopped before it became ready."
+        deadline = time.monotonic() + 25
+        message = "Automatic connection did not publish a URL in time."
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                message = "Automatic connection stopped before it became ready."
                 break
-            if self._public_base_url:
+            if self._public_base_url and self._ready():
                 return TunnelStatus(
                     mode="automatic",
                     status="running",
@@ -154,35 +186,37 @@ class PublicTunnelManager:
                 )
             time.sleep(0.2)
 
-        return TunnelStatus(
-            mode="automatic",
-            status="error",
-            message=self._last_message or "Automatic connection did not publish a URL in time.",
-        )
+        self._stop_process()
+        self._last_message = message
+        return TunnelStatus(mode="automatic", status="error", message=message)
 
     def _stop_process(self) -> TunnelStatus:
-        if self._process and self._process.poll() is None:
-            self._process.terminate()
+        process, self._process = self._process, None
+        self._metrics_port = 0
+        if process and process.poll() is None:
+            process.terminate()
             try:
-                self._process.wait(timeout=5)
+                process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self._process.kill()
-        self._process = None
+                process.kill()
+                process.wait()
+        if self._reader_thread:
+            self._reader_thread.join(timeout=1)
+            self._reader_thread = None
         self._public_base_url = ""
         self._last_message = "Automatic secure connection stopped."
         return TunnelStatus(mode="automatic", status="stopped", message=self._last_message)
 
-    def _read_cloudflared_output(self) -> None:
-        process = self._process
-        if not process or not process.stdout:
+    def _read_cloudflared_output(self, process: subprocess.Popen[str]) -> None:
+        if not process.stdout:
             return
-        for line in process.stdout:
-            clean = line.strip()
-            if clean:
-                self._last_message = clean
-            match = PUBLIC_URL_PATTERN.search(clean)
-            if match:
-                self._public_base_url = match.group(0).rstrip("/")
+        with process.stdout:
+            for line in process.stdout:
+                if process is not self._process:
+                    return
+                match = PUBLIC_URL_PATTERN.search(line)
+                if match and not self._public_base_url:
+                    self._public_base_url = match.group(0)
 
     def _find_cloudflared(self, env: dict[str, str]) -> str:
         configured = (env.get("CLOUDFLARED_BIN") or "").strip()

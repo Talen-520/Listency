@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from voice_agent.analytics import build_local_analytics
 from voice_agent.config.env_store import EnvStore
 from voice_agent.phone.base import PhoneConfigError, PhoneProvisionResult
 from voice_agent.phone.manager import PhoneManager
 from voice_agent.phone.staff import resolve_number
+from voice_agent.phone.twilio import TwilioPhoneAdapter
 from voice_agent.storage.database import Database
 from voice_agent.tunnel import TunnelStatus
 
@@ -22,11 +26,15 @@ class FakeTunnelManager:
     def status(self, env: dict[str, str]) -> TunnelStatus:
         return self._status
 
+    async def ready(self) -> bool:
+        return self._status.status == "running"
+
     async def start(self, env: dict[str, str]) -> TunnelStatus:
         return self._status
 
     async def stop(self) -> TunnelStatus:
-        return TunnelStatus(mode="automatic", status="stopped")
+        self._status = TunnelStatus(mode="automatic", status="stopped")
+        return self._status
 
 
 class FakePhoneProvider:
@@ -70,6 +78,145 @@ def create_manager(root: Path, tunnel: TunnelStatus) -> tuple[PhoneManager, EnvS
     provider = FakePhoneProvider()
     manager.providers = {"twilio": provider}  # type: ignore[dict-item]
     return manager, env, provider
+
+
+class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.manager, self.env, self.provider = create_manager(Path(tmp.name), self.running("initial"))
+        self.tunnel = self.manager.tunnel_manager
+        self.addAsyncCleanup(self.manager.stop_connection)
+
+    @staticmethod
+    def running(name):
+        return TunnelStatus("automatic", "running", f"https://{name}.example", f"wss://{name}.example")
+
+    async def test_watchdog_updates_both_twilio_callbacks_and_stops(self):
+        self.env.write({"TWILIO_PHONE_NUMBER_SID": "PNtest"})
+        adapter = TwilioPhoneAdapter()
+        self.manager.providers["twilio"] = adapter
+        ticks = asyncio.Queue()
+        resume = asyncio.Event()
+
+        async def sleep(delay):
+            ticks.put_nowait(delay)
+            await resume.wait()
+            resume.clear()
+
+        with patch.object(adapter, "_request") as request, patch("voice_agent.phone.manager.asyncio.sleep", sleep):
+            await self.manager.connect()
+            self.assertEqual(await asyncio.wait_for(ticks.get(), 1), 5)
+            self.tunnel._status = self.running("rotated")
+            resume.set()
+            self.assertEqual(await asyncio.wait_for(ticks.get(), 1), 5)
+            await self.manager.stop_connection()
+            self.assertEqual(request.call_count, 2)
+            _, method, path, fields = request.call_args.args
+            self.assertEqual(method, "POST")
+            self.assertTrue(path.endswith("/IncomingPhoneNumbers/PNtest.json"))
+            self.assertEqual(fields["VoiceUrl"], "https://rotated.example/phone/twilio/inbound")
+            self.assertEqual(fields["StatusCallback"], "https://rotated.example/phone/twilio/status")
+            self.assertFalse(self.manager.status()["recovery"]["enabled"])
+
+    async def test_exited_tunnel_restarts_and_url_changes_are_provisioned_once(self):
+        await self.manager.connect()
+        self.tunnel._status = TunnelStatus("automatic", "stopped")
+
+        async def restart(env):
+            self.tunnel._status = self.running("restarted")
+            return self.tunnel._status
+
+        self.tunnel.start = AsyncMock(side_effect=restart)
+        await asyncio.gather(self.manager._monitor_tick(), self.manager._monitor_tick())
+        self.tunnel.start.assert_awaited_once()
+        self.assertEqual(self.provider.provision_count, 2)
+        self.assertEqual(self.env.read()["PHONE_LAST_PROVISIONED_URL"], "https://restarted.example")
+        self.tunnel._status = self.running("changed")
+        await self.manager._monitor_tick()
+        self.assertEqual(self.provider.provision_count, 3)
+        self.assertTrue(self.manager.status()["configured"])
+
+    async def test_transient_outage_recovers_without_webhook_writes_or_interrupting_calls(self):
+        await self.manager.connect()
+        self.tunnel.ready = AsyncMock(side_effect=[False, False, False, True])
+        self.manager.session_manager = SimpleNamespace(active_sessions={"id": SimpleNamespace(phone_provider="twilio")})
+        for _ in range(3):
+            await self.manager._monitor_tick()
+            self.assertFalse(self.manager.status()["configured"])
+        self.assertEqual(self.manager.status()["recovery"]["state"], "failed")
+        await self.manager._monitor_tick()
+        self.assertTrue(self.manager.status()["configured"])
+        self.assertEqual(self.provider.provision_count, 1)
+
+    async def test_network_returns_after_restart_failures(self):
+        await self.manager.connect()
+        self.tunnel.ready = AsyncMock(return_value=False)
+        for delay in (5, 10, 20, 40, 60, 60):
+            await self.manager._monitor_tick()
+            self.assertEqual(self.manager.status()["recovery"]["delay_seconds"], delay)
+        self.assertEqual(self.tunnel._status.status, "stopped")
+        events = [log["event"] for log in self.manager.db.list_logs()]
+        self.assertEqual(events.count("phone_recovery_failed"), 1)
+        self.tunnel.ready.return_value = True
+        self.tunnel._status = self.running("new")
+        await self.manager._monitor_tick()
+        self.assertTrue(self.manager.status()["configured"])
+        self.assertEqual(self.manager.status()["recovery"]["failures"], 0)
+        self.assertEqual(self.manager.db.list_logs()[0]["event"], "phone_recovered")
+
+    async def test_webhook_failure_retries_without_restarting_healthy_tunnel(self):
+        await self.manager.connect()
+        self.tunnel._status = self.running("new")
+        self.manager.providers["twilio"] = FailingPhoneProvider()
+        for _ in range(4):
+            await self.manager._monitor_tick()
+        self.assertEqual(self.manager.status()["recovery"]["stage"], "webhook")
+        self.assertFalse(self.manager.status()["configured"])
+        self.assertEqual(self.env.read()["PHONE_LAST_PROVISIONED_URL"], "https://initial.example")
+        self.manager.providers["twilio"] = self.provider
+        await self.manager._monitor_tick()
+        self.assertTrue(self.manager.status()["configured"])
+        self.assertEqual(self.provider.provision_count, 2)
+
+    async def test_failed_connect_still_repairs_webhook_after_network_flap_at_same_url(self):
+        self.env.write({"PHONE_LAST_PROVISIONED_URL": "https://initial.example"})
+        self.manager.providers["twilio"] = FailingPhoneProvider()
+        with self.assertRaises(PhoneConfigError):
+            await self.manager.connect()
+        self.assertTrue(self.manager.status()["recovery"]["enabled"])
+        self.manager.providers["twilio"] = self.provider
+        self.tunnel.ready = AsyncMock(side_effect=[False, True, True])
+        for _ in range(3):
+            await self.manager._monitor_tick()
+        self.assertEqual(self.provider.provision_count, 1)
+        self.assertTrue(self.manager.status()["configured"])
+
+    async def test_stop_during_restart_prevents_reprovision_and_future_retries(self):
+        await self.manager.connect()
+        self.tunnel._status = TunnelStatus("automatic", "stopped")
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def delayed(env):
+            started.set()
+            await resume.wait()
+            return self.running("late")
+
+        self.tunnel.start = delayed
+        tick = asyncio.create_task(self.manager._monitor_tick())
+        await asyncio.wait_for(started.wait(), 1)
+        stop = asyncio.create_task(self.manager.stop_connection())
+        await asyncio.sleep(0)
+        resume.set()
+        await asyncio.gather(stop, tick)
+        await self.manager._monitor_tick()
+        self.assertFalse(self.manager.status()["recovery"]["enabled"])
+        self.assertEqual(self.provider.provision_count, 1)
+
+    async def test_manual_connection_has_no_watchdog(self):
+        self.env.write({"PHONE_CONNECTION_MODE": "manual"})
+        await self.manager.connect()
+        self.assertFalse(self.manager.status()["recovery"]["enabled"])
 
 
 class PhoneManagerTest(unittest.IsolatedAsyncioTestCase):

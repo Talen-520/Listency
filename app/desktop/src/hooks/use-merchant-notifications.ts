@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { inQueue } from "@/features/inbox/queues";
 import { useI18n } from "@/lib/i18n";
 import { safeGetLocalStorageItem, safeSetLocalStorageItem } from "@/lib/safe-storage";
-import type { FollowUpTask } from "@/lib/types";
+import type { FollowUpTask, PhoneStatus } from "@/lib/types";
 
 const desktopKey = "listency.desktopNotificationsEnabled";
 const native = "__TAURI_INTERNALS__" in window;
@@ -37,7 +37,10 @@ async function sendDesktop(title: string, body: string, id: string, open: () => 
   };
 }
 
-export function useMerchantNotifications(tasks: FollowUpTask[], available: boolean, openTask: (id: number) => void) {
+export function useMerchantNotifications(
+  tasks: FollowUpTask[], available: boolean, openTask: (id: number) => void,
+  phone: PhoneStatus, openPhone: () => void,
+) {
   const { t } = useI18n();
   const [desktop, setDesktop] = useState(() => safeGetLocalStorageItem(desktopKey) === "true");
   const [access, setAccess] = useState(permission);
@@ -48,6 +51,33 @@ export function useMerchantNotifications(tasks: FollowUpTask[], available: boole
     review: safeGetLocalStorageItem("listency.notify.review") !== "false",
   }));
   const lastId = useRef<number | null>(null);
+  const notifiedIncident = useRef<number | null>(null);
+
+  useEffect(() => {
+    const recovery = phone.recovery;
+    const id = "phone-recovery";
+    if (!recovery?.enabled || recovery.state === "idle") {
+      if (notifiedIncident.current !== null) {
+        toast.dismiss(id);
+        if (phone.configured && recovery?.enabled) toast.success(t("phone.recovered"));
+        notifiedIncident.current = null;
+      }
+      return;
+    }
+    if (recovery.state !== "failed" || notifiedIncident.current === recovery.incident) return;
+    notifiedIncident.current = recovery.incident;
+    const title = t("phone.recoveryFailed");
+    const description = t("phone.retryingBackground");
+    toast.error(title, {
+      id, description, duration: Infinity,
+      action: { label: t("settings.phone"), onClick: openPhone },
+    });
+    if (desktop && permission() === "granted" && (!document.hasFocus() || document.hidden)) {
+      void sendDesktop(title, description, id, openPhone).catch(() => {
+        // The in-app alert remains available if the OS rejects the desktop notification.
+      });
+    }
+  }, [phone.recovery, phone.configured, desktop, openPhone, t]);
 
   useEffect(() => {
     const sync = () => setAccess(permission());

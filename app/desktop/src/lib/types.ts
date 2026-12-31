@@ -15,6 +15,14 @@ export type PhoneTunnelStatus = {
 };
 
 export type PhoneStatus = {
+  recovery?: {
+    enabled: boolean;
+    state: "idle" | "retrying" | "failed";
+    stage: "" | "tunnel" | "webhook";
+    failures: number;
+    delay_seconds: number;
+    incident: number;
+  };
   provider: string;
   provider_ready: boolean;
   provider_error: string | null;
@@ -99,14 +107,9 @@ export type PublicConfig = {
   TWILIO_AUTH_TOKEN: string;
   TWILIO_PHONE_NUMBER: string;
   TWILIO_PHONE_NUMBER_SID: string;
-  TELNYX_API_KEY: string;
-  TELNYX_CALL_CONTROL_APP_ID: string;
-  TELNYX_APPLICATION_NAME: string;
-  TELNYX_PHONE_NUMBER: string;
   has_openai_key: boolean;
   has_gemini_key: boolean;
   has_twilio_auth_token: boolean;
-  has_telnyx_api_key: boolean;
   env_path: string;
 };
 

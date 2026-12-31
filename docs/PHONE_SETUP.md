@@ -1,9 +1,8 @@
 # Phone Setup
 
-Phone support is required for real inbound calls. Twilio is the recommended
-provider for the first public release and has been tested through the automatic
-tunnel path. Telnyx Call Control media streaming remains experimental and is not
-recommended for production use yet.
+Listency uses Twilio for inbound phone calls. If an older installation used
+a different provider, phone service defaults to Off. Select Twilio and connect
+your number explicitly. Microphone tests do not require a phone number.
 
 ## How Automatic Phone Setup Works
 
@@ -18,6 +17,31 @@ Connect Phone:
    the call/media events.
 
 Normal local app APIs remain blocked from the public tunnel host.
+
+## Automatic recovery
+
+This applies to the development version, not the v0.5.1 downloads.
+
+- After **Connect Phone** with valid settings, the running backend checks the
+  connector every five seconds. It restarts an exited process. If the process
+  is alive but disconnected, it first gives cloudflared time to reconnect.
+  After three failed readiness checks it restarts the connector unless a phone
+  session is active.
+- When the tunnel address changes, Listency updates both Twilio's incoming
+  voice URL and status callback. Failed writes are retried without replacing
+  a healthy tunnel. Only successful updates are saved.
+- Retries wait 5, 10, 20, 40, then 60 seconds between attempts. After three
+  consecutive failures, Listency shows one alert per outage and continues
+  retrying. **Settings > Phone** distinguishes connection problems from
+  Twilio configuration errors. Background desktop alerts require notifications
+  to be enabled and allowed. The in-app alert clears upon recovery.
+- **Stop Connection**, changing connection settings or shutting down the
+  backend stops retries. Click **Connect Phone** again to resume. Custom
+  URLs are managed manually; update the URL and reconnect when it changes.
+
+Recovery restores future inbound calls. It cannot resume a dropped call or
+record calls that Twilio could not deliver. After an outage, verify readiness
+and place a test call.
 
 ## Twilio Setup
 
@@ -123,15 +147,3 @@ Useful outcomes to confirm during testing:
 - provider failure
 - tunnel or webhook provisioning failure
 - realtime provider failure
-
-## Telnyx Status
-
-Telnyx support is experimental proof of concept:
-
-- Call Control webhook route exists.
-- Media stream websocket route exists.
-- Runtime connection path is wired to the existing realtime session manager.
-
-Real Telnyx inbound call validation is deferred. Telnyx may also require
-account, identity, number, or use-case verification depending on region and
-number type, so Twilio remains the public release path for now.

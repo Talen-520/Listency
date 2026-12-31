@@ -120,9 +120,7 @@ SMS を送信せずに反映されます。
 4. provider、model、voice を選択します。
 5. Business Info を入力し、Agent prompt を選択または編集します。複数の agent を保存して、通話フローごとに切り替えられます。
 6. 右上の `Start` をクリックして Runtime を起動します。ボタンは `Stop` に切り替わります。
-7. 実際の着信には phone provider の接続が必要です。最初の公開版では [Twilio](https://www.twilio.com) を推奨します。Settings に Twilio Account SID、Auth Token、電話番号を入力し、`Connect Phone` をクリックしてから、設定した番号へ電話してください。
-
-Telnyx は現在 experimental であり、最初の公開版での production 利用は推奨していません。
+7. 実際に着信を受けるには、**設定 > 電話接続** で [Twilio](https://www.twilio.com) の Account SID、Auth Token、電話番号を入力します。「電話を接続」をクリックし、準備が完了したらその番号に電話してください。
 
 ### 未署名リリースの信頼プロンプト
 
@@ -173,7 +171,7 @@ pnpm run dev:web
 
 ## 現在の状態
 
-Listency は最初の public unsigned release 段階です。推奨される電話接続は Twilio です。Telnyx は experimental のままで、今後の release で削除または再設計される可能性があります。
+公開版は未署名です。開発版の電話接続は Twilio のみです。自動モードで「電話を接続」をクリックすると、トンネルの異常時に自動で再起動し、アドレス変更時に Twilio Webhook を更新します。復旧に失敗し続けた場合は通知します。[自動復旧の詳細](docs/PHONE_SETUP.md#automatic-recovery)
 
 ## 仕組み
 

@@ -235,7 +235,7 @@ app/backend/
   voice_agent/
     config/       local .env and path helpers
     core/         runtime and session lifecycle
-    phone/        Twilio/Telnyx adapters and media stream bridges
+    phone/        Twilio adapter, media stream bridge and connection recovery
     providers/    OpenAI Realtime and Gemini Live transports
     storage/      SQLite persistence
     tools/        local tool registry and built-in tools

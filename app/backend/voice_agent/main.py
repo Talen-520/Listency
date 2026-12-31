@@ -26,8 +26,6 @@ from voice_agent.evaluations import default_evaluation_scenarios, run_agent_eval
 from voice_agent.phone import PhoneManager
 from voice_agent.phone.staff import Staff, directory
 from voice_agent.phone.base import PhoneConfigError
-from voice_agent.phone.telnyx import TelnyxPhoneAdapter
-from voice_agent.phone.telnyx_stream import handle_telnyx_media_stream
 from voice_agent.phone.twilio import TwilioPhoneAdapter
 from voice_agent.phone.twilio_stream import handle_twilio_media_stream
 from voice_agent.providers import GeminiLiveAdapter, OpenAIRealtimeAdapter
@@ -47,7 +45,7 @@ class EnvUpdate(BaseModel):
     openai_default_voice: str = ""
     gemini_default_voice: str = ""
     default_voice: str = ""
-    phone_provider: str = Field(default="none", pattern="^(none|twilio|telnyx)$")
+    phone_provider: str = Field(default="none", pattern="^(none|twilio)$")
     phone_connection_mode: str = Field(default="automatic", pattern="^(automatic|manual)$")
     phone_public_base_url: str = ""
     phone_realtime_provider: str = Field(default="", pattern="^(|openai|gemini)$")
@@ -57,10 +55,6 @@ class EnvUpdate(BaseModel):
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
     twilio_phone_number_sid: str = ""
-    telnyx_api_key: str = ""
-    telnyx_call_control_app_id: str = ""
-    telnyx_application_name: str = "Listency"
-    telnyx_phone_number: str = ""
 
 
 class BusinessProfileUpdate(BaseModel):
@@ -241,12 +235,6 @@ async def set_call_limit(update: CallLimit):
     return update
 
 
-def _telnyx_number(value: Any) -> str:
-    if isinstance(value, dict):
-        return str(value.get("phone_number") or value.get("number") or "")
-    return str(value or "")
-
-
 def _redact_diagnostics(value: Any, key: str = "") -> Any:
     normalized_key = key.lower()
     if isinstance(value, dict):
@@ -295,7 +283,6 @@ async def restrict_public_tunnel_surface(request: Request, call_next):
     if _is_public_tunnel_host(host):
         routes = {
             "twilio": {"/phone/twilio/inbound", "/phone/twilio/status", "/phone/twilio/dial-result"},
-            "telnyx": {"/phone/telnyx/webhook"},
         }
         provider = env_store.read().get("PHONE_PROVIDER", "")
         if request.method != "POST" or request.url.path not in routes.get(provider, set()):
@@ -305,7 +292,7 @@ async def restrict_public_tunnel_surface(request: Request, call_next):
 
 @app.on_event("shutdown")
 async def shutdown_phone_connection() -> None:
-    await public_tunnel_manager.stop()
+    await phone_manager.stop_connection()
 
 
 @app.get("/health")
@@ -328,15 +315,15 @@ async def get_config() -> dict[str, Any]:
 
 @app.patch("/config")
 async def patch_config(update: EnvUpdate) -> dict[str, Any]:
-    return _write_config(update, partial=True)
+    return await _write_config(update, partial=True)
 
 
 @app.put("/config")
 async def save_config(update: EnvUpdate) -> dict[str, Any]:
-    return _write_config(update, partial=False)
+    return await _write_config(update, partial=False)
 
 
-def _write_config(update: EnvUpdate, *, partial: bool) -> dict[str, Any]:
+async def _write_config(update: EnvUpdate, *, partial: bool) -> dict[str, Any]:
     updates = {
         "OPENAI_REALTIME_MODEL": update.openai_realtime_model,
         "GEMINI_LIVE_MODEL": update.gemini_live_model,
@@ -352,9 +339,6 @@ def _write_config(update: EnvUpdate, *, partial: bool) -> dict[str, Any]:
         "PHONE_TRANSFER_TARGET": update.phone_transfer_target,
         "CLOUDFLARED_BIN": update.cloudflared_bin,
         "TWILIO_PHONE_NUMBER": update.twilio_phone_number,
-        "TELNYX_CALL_CONTROL_APP_ID": update.telnyx_call_control_app_id,
-        "TELNYX_APPLICATION_NAME": update.telnyx_application_name,
-        "TELNYX_PHONE_NUMBER": update.telnyx_phone_number,
     }
     if update.openai_api_key:
         updates["OPENAI_API_KEY"] = update.openai_api_key
@@ -366,10 +350,16 @@ def _write_config(update: EnvUpdate, *, partial: bool) -> dict[str, Any]:
         updates["TWILIO_AUTH_TOKEN"] = update.twilio_auth_token
     if update.twilio_phone_number_sid:
         updates["TWILIO_PHONE_NUMBER_SID"] = update.twilio_phone_number_sid
-    if update.telnyx_api_key:
-        updates["TELNYX_API_KEY"] = update.telnyx_api_key
     if partial:
         updates = {key: value for key, value in updates.items() if key.lower() in update.model_fields_set}
+    current = env_store.read()
+    connection_keys = {"PHONE_PROVIDER", "PHONE_CONNECTION_MODE", "PHONE_PUBLIC_BASE_URL", "CLOUDFLARED_BIN",
+                       "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "TWILIO_PHONE_NUMBER_SID"}
+    if any(updates[key].strip() != current[key] for key in connection_keys & updates.keys()):
+        await phone_manager.stop_connection()
+        updates.update(PHONE_LAST_PROVISIONED_URL="", PHONE_LAST_PROVISIONED_AT="")
+        if "TWILIO_PHONE_NUMBER" in updates and updates["TWILIO_PHONE_NUMBER"] != current["TWILIO_PHONE_NUMBER"]:
+            updates.setdefault("TWILIO_PHONE_NUMBER_SID", "")
     env_store.write(updates)
     return env_store.read_public()
 
@@ -548,67 +538,6 @@ async def twilio_media(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
     await handle_twilio_media_stream(
-        websocket,
-        db=db,
-        session_manager=session_manager,
-        tool_registry=tool_registry,
-        phone_manager=phone_manager,
-    )
-
-
-@app.post("/phone/telnyx/webhook")
-async def telnyx_webhook(request: Request) -> dict[str, Any]:
-    if env_store.read().get("PHONE_PROVIDER") != "telnyx":
-        raise HTTPException(404)
-    payload = await request.json()
-    data = payload.get("data") if isinstance(payload, dict) else {}
-    data = data if isinstance(data, dict) else {}
-    event_type = str(data.get("event_type") or "telnyx_webhook")
-    event_payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
-    db.add_log("info", "telnyx_webhook", event_type, {"raw": payload})
-
-    if event_type == "call.initiated" and str(event_payload.get("direction") or "").lower() == "incoming":
-        env = env_store.read()
-        tunnel = public_tunnel_manager.status(env)
-        media_url = TelnyxPhoneAdapter().media_url(tunnel)
-        call_control_id = str(event_payload.get("call_control_id") or "")
-        from_number = _telnyx_number(event_payload.get("from"))
-        to_number = _telnyx_number(event_payload.get("to"))
-        try:
-            await TelnyxPhoneAdapter().answer_call_with_stream(
-                env,
-                call_control_id,
-                media_url,
-                from_number=from_number,
-                to_number=to_number,
-            )
-        except PhoneConfigError as exc:
-            db.record_missed_call(
-                "telnyx", call_control_id, from_number, to_number, EndReason.PROVIDER_ERROR,
-                error=str(exc), business_hours=resolve_business_hours(db.get_business_hours()),
-            )
-            db.add_log(
-                "error",
-                "telnyx_answer_failed",
-                str(exc),
-                {"call_control_id": call_control_id, "from": from_number, "to": to_number},
-            )
-        else:
-            db.add_log(
-                "info",
-                "telnyx_answered_with_stream",
-                "Telnyx inbound call answered with Listency media stream.",
-                {"call_control_id": call_control_id, "media_url": media_url},
-            )
-    return {"ok": True}
-
-
-@app.websocket("/phone/telnyx/media")
-async def telnyx_media(websocket: WebSocket) -> None:
-    if env_store.read().get("PHONE_PROVIDER") != "telnyx":
-        await websocket.close(code=1008)
-        return
-    await handle_telnyx_media_stream(
         websocket,
         db=db,
         session_manager=session_manager,
@@ -1271,7 +1200,6 @@ async def export_diagnostics() -> dict[str, Any]:
             "has_twilio_auth_token": env_public.get("has_twilio_auth_token", False),
             "twilio_account_sid_configured": bool(env.get("TWILIO_ACCOUNT_SID")),
             "twilio_phone_number_configured": bool(env.get("TWILIO_PHONE_NUMBER") or env.get("TWILIO_PHONE_NUMBER_SID")),
-            "has_telnyx_api_key": env_public.get("has_telnyx_api_key", False),
         },
         "runtime": _redact_diagnostics(session_manager.status()),
         "phone": _redact_diagnostics(phone_manager.status()),

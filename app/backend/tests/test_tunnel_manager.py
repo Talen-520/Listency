@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
@@ -15,6 +16,43 @@ class ExitedProcess:
 
 
 class PublicTunnelManagerTest(unittest.TestCase):
+    def test_readiness_requires_connected_edge_and_uses_local_port(self):
+        manager = PublicTunnelManager()
+        manager._metrics_port = 12345
+        with patch("voice_agent.tunnel.manager.http.client.HTTPConnection") as client:
+            conn = client.return_value
+            for status in (503, 200):
+                conn.getresponse.return_value.status = status
+                self.assertEqual(manager._ready(), status == 200)
+                client.assert_called_with("127.0.0.1", 12345, timeout=2)
+                conn.request.assert_called_with("GET", "/ready")
+            conn.request.side_effect = ConnectionRefusedError()
+            self.assertFalse(manager._ready())
+            self.assertEqual(conn.close.call_count, 3)
+
+    def test_start_timeout_after_url_without_ready_edge_reaps_process(self):
+        manager = PublicTunnelManager()
+        with (
+            patch("voice_agent.tunnel.manager.socket.socket") as sock,
+            patch("voice_agent.tunnel.manager.subprocess.Popen") as popen,
+            patch("voice_agent.tunnel.manager.threading.Thread") as thread,
+            patch("voice_agent.tunnel.manager.time.monotonic", side_effect=[0, 1, 26]),
+            patch("voice_agent.tunnel.manager.time.sleep"),
+            patch.object(manager, "_ready", return_value=False) as ready,
+        ):
+            sock.return_value.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 12345)
+            process = popen.return_value
+            process.stdout = io.StringIO("https://new.trycloudflare.com\n")
+            process.poll.return_value = None
+            thread.return_value.start.side_effect = lambda: manager._read_cloudflared_output(process)
+            status = manager._start_cloudflared({"CLOUDFLARED_BIN": "cloudflared"})
+            self.assertEqual(popen.call_args.args[0][-2:], ["--metrics", "127.0.0.1:12345"])
+            ready.assert_called_once()
+            self.assertEqual(status.status, "error")
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once()
+            self.assertEqual(manager.status({}).public_base_url, "")
+
     def test_find_cloudflared_uses_process_environment_fallback(self) -> None:
         manager = PublicTunnelManager()
 

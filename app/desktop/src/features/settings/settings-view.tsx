@@ -72,7 +72,6 @@ function CallLimit() {
   </Field>;
 }
 const PHONE_PROVIDER_LABELS: Record<string, string> = {
-  telnyx: "Telnyx",
   twilio: "Twilio",
 };
 type StatusTone = "neutral" | "ok" | "warning";
@@ -110,6 +109,8 @@ function providerLabel(value: string, t: (key: string, fallback?: string) => str
 function connectionLabel(value: string, t: (key: string, fallback?: string) => string) {
   const labels: Record<string, string> = {
     missing_connector: t("status.missingConnector", "Missing Connector"),
+    retrying: t("phone.reconnecting"),
+    failed: t("phone.recoveryFailed"),
     not_configured: t("phone.notConfigured"),
     running: t("status.running"),
     starting: t("status.starting", "Starting"),
@@ -122,7 +123,7 @@ function connectionTone(value: string): StatusTone {
   if (value === "running") {
     return "ok";
   }
-  if (value === "missing_connector" || value === "not_configured") {
+  if (value === "failed" || value === "retrying" || value === "missing_connector" || value === "not_configured") {
     return "warning";
   }
   return "neutral";
@@ -177,6 +178,9 @@ function translatePhoneConnectionMessage(message: string, t: (key: string, fallb
   const messageKeyMap: Record<string, string> = {
     "Automatic secure connection is stopped.": "phone.automaticConnectionStopped",
     "Automatic secure connection stopped.": "phone.automaticConnectionStopped",
+    "Automatic secure connection stopped unexpectedly.": "phone.automaticConnectionStopped",
+    "Automatic secure connection is running.": "status.running",
+    "Using Advanced custom URL.": "phone.advancedCustomUrl",
     "Starting automatic secure connection...": "phone.startingConnection",
     "Automatic connection needs cloudflared bundled with the app or installed on PATH.": "phone.missingCloudflared",
     "Automatic connection stopped before it became ready.": "phone.connectionStoppedBeforeReady",
@@ -193,8 +197,6 @@ function hasValue(value: string | boolean) {
 function missingPhoneFields({
   config,
   phoneProvider,
-  telnyxApiKey,
-  telnyxCallControlAppId,
   twilioAccountSid,
   twilioAuthToken,
   twilioPhoneNumber,
@@ -203,8 +205,6 @@ function missingPhoneFields({
 }: {
   config: PublicConfig;
   phoneProvider: string;
-  telnyxApiKey: string;
-  telnyxCallControlAppId: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
@@ -225,15 +225,6 @@ function missingPhoneFields({
     }
   }
 
-  if (phoneProvider === "telnyx") {
-    if (!hasValue(telnyxApiKey) && !config.has_telnyx_api_key) {
-      missing.push("API Key");
-    }
-    if (!hasValue(telnyxCallControlAppId)) {
-      missing.push(t("phone.callControlAppId"));
-    }
-  }
-
   return missing;
 }
 
@@ -246,8 +237,6 @@ function phoneNotice({
   phonePublicBaseUrl,
   phoneStatus,
   selectedPhoneProviderConfigured,
-  telnyxApiKey,
-  telnyxCallControlAppId,
   twilioAccountSid,
   twilioAuthToken,
   twilioPhoneNumber,
@@ -262,8 +251,6 @@ function phoneNotice({
   phonePublicBaseUrl: string;
   phoneStatus: PhoneStatus;
   selectedPhoneProviderConfigured: boolean;
-  telnyxApiKey: string;
-  telnyxCallControlAppId: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
@@ -301,11 +288,21 @@ function phoneNotice({
     };
   }
 
+  const recovery = phoneStatus.recovery;
+  if (phoneStatus.provider === phoneProvider && recovery?.enabled && recovery.state !== "idle") {
+    return {
+      blocking: true,
+      title: t(recovery.state === "failed" ? "phone.recoveryFailed" : "phone.reconnecting"),
+      detail: formatMessage(t(recovery.stage === "webhook" ? "phone.retryWebhook" : "phone.retryTunnel"), {
+        seconds: recovery.delay_seconds,
+      }),
+      tone: recovery.state === "failed" ? "error" : "warning",
+    };
+  }
+
   const missing = missingPhoneFields({
     config,
     phoneProvider,
-    telnyxApiKey,
-    telnyxCallControlAppId,
     twilioAccountSid,
     twilioAuthToken,
     twilioPhoneNumber,
@@ -392,10 +389,6 @@ function hasUnsavedPhoneSettings({
   phonePublicBaseUrl,
   phoneRealtimeProvider,
   phoneTransferTarget,
-  telnyxApiKey,
-  telnyxApplicationName,
-  telnyxCallControlAppId,
-  telnyxPhoneNumber,
   twilioAccountSid,
   twilioAuthToken,
   twilioPhoneNumber,
@@ -408,10 +401,6 @@ function hasUnsavedPhoneSettings({
   phonePublicBaseUrl: string;
   phoneRealtimeProvider: string;
   phoneTransferTarget: string;
-  telnyxApiKey: string;
-  telnyxApplicationName: string;
-  telnyxCallControlAppId: string;
-  telnyxPhoneNumber: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
@@ -425,10 +414,7 @@ function hasUnsavedPhoneSettings({
     phoneTransferTarget !== (config.PHONE_TRANSFER_TARGET || "") ||
     cloudflaredBin !== (config.CLOUDFLARED_BIN || "") ||
     twilioPhoneNumber !== (config.TWILIO_PHONE_NUMBER || "") ||
-    telnyxCallControlAppId !== (config.TELNYX_CALL_CONTROL_APP_ID || "") ||
-    telnyxApplicationName !== (config.TELNYX_APPLICATION_NAME || "Listency") ||
-    telnyxPhoneNumber !== (config.TELNYX_PHONE_NUMBER || "") ||
-    Boolean(twilioAccountSid || twilioAuthToken || twilioPhoneNumberSid || telnyxApiKey)
+    Boolean(twilioAccountSid || twilioAuthToken || twilioPhoneNumberSid)
   );
 }
 
@@ -460,8 +446,6 @@ function twilioChecklist({
   const missing = missingPhoneFields({
     config,
     phoneProvider: "twilio",
-    telnyxApiKey: "",
-    telnyxCallControlAppId: "",
     twilioAccountSid,
     twilioAuthToken,
     twilioPhoneNumber,
@@ -552,10 +536,6 @@ export function SettingsView({
   twilioAuthToken,
   twilioPhoneNumber,
   twilioPhoneNumberSid,
-  telnyxApiKey,
-  telnyxCallControlAppId,
-  telnyxApplicationName,
-  telnyxPhoneNumber,
   voicePreviewCache,
   onOpenAiKeyChange,
   onGeminiKeyChange,
@@ -576,10 +556,6 @@ export function SettingsView({
   onTwilioAuthTokenChange,
   onTwilioPhoneNumberChange,
   onTwilioPhoneNumberSidChange,
-  onTelnyxApiKeyChange,
-  onTelnyxCallControlAppIdChange,
-  onTelnyxApplicationNameChange,
-  onTelnyxPhoneNumberChange,
   onPreviewVoice,
   onRefreshTwilioDebugger,
   onConnectPhone,
@@ -620,10 +596,6 @@ export function SettingsView({
   twilioAuthToken: string;
   twilioPhoneNumber: string;
   twilioPhoneNumberSid: string;
-  telnyxApiKey: string;
-  telnyxCallControlAppId: string;
-  telnyxApplicationName: string;
-  telnyxPhoneNumber: string;
   voicePreviewCache: VoicePreviewCache;
   onOpenAiKeyChange: (value: string) => void;
   onGeminiKeyChange: (value: string) => void;
@@ -644,10 +616,6 @@ export function SettingsView({
   onTwilioAuthTokenChange: (value: string) => void;
   onTwilioPhoneNumberChange: (value: string) => void;
   onTwilioPhoneNumberSidChange: (value: string) => void;
-  onTelnyxApiKeyChange: (value: string) => void;
-  onTelnyxCallControlAppIdChange: (value: string) => void;
-  onTelnyxApplicationNameChange: (value: string) => void;
-  onTelnyxPhoneNumberChange: (value: string) => void;
   onPreviewVoice: (provider: string, voice: string) => Promise<void>;
   onRefreshTwilioDebugger: () => Promise<void>;
   onConnectPhone: () => Promise<void>;
@@ -727,9 +695,12 @@ export function SettingsView({
     updateCalendarSlot(slotId, { capacity: value === "" || !Number.isFinite(parsed) ? null : Math.max(0, Math.floor(parsed)) });
   }
 
-  const phoneConnectionStatus = phoneStatus.connection.status || "stopped";
+  const recovery = phoneStatus.recovery;
+  const phoneConnectionStatus = recovery?.enabled && recovery.state !== "idle"
+    ? recovery.state : phoneStatus.connection.status || "stopped";
   const phoneActionBusy = phoneAction !== "idle";
-  const canStopPhoneConnection = phoneConnectionStatus === "running" || phoneConnectionStatus === "starting";
+  const canStopPhoneConnection = recovery?.enabled || phoneConnectionStatus === "starting"
+    || (phoneConnectionStatus === "running" && (phoneStatus.connection.mode !== "manual" || phoneStatus.configured));
   const selectedPhoneProviderConfigured = phoneStatus.configured && phoneStatus.provider === phoneProvider;
   const phoneUnsaved = hasUnsavedPhoneSettings({
     cloudflaredBin,
@@ -739,10 +710,6 @@ export function SettingsView({
     phonePublicBaseUrl,
     phoneRealtimeProvider,
     phoneTransferTarget,
-    telnyxApiKey,
-    telnyxApplicationName,
-    telnyxCallControlAppId,
-    telnyxPhoneNumber,
     twilioAccountSid,
     twilioAuthToken,
     twilioPhoneNumber,
@@ -757,8 +724,6 @@ export function SettingsView({
     phonePublicBaseUrl,
     phoneStatus,
     selectedPhoneProviderConfigured,
-    telnyxApiKey,
-    telnyxCallControlAppId,
     twilioAccountSid,
     twilioAuthToken,
     twilioPhoneNumber,
@@ -1068,7 +1033,7 @@ export function SettingsView({
         </div>
         <Separator />
         <div className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <PhoneProviderCard
               active={phoneProvider === "none"}
               title={t("status.off")}
@@ -1080,12 +1045,6 @@ export function SettingsView({
               title="Twilio"
               description={t("phone.descriptionTwilio")}
               onSelect={() => onPhoneProviderChange("twilio")}
-            />
-            <PhoneProviderCard
-              active={phoneProvider === "telnyx"}
-              title="Telnyx"
-              description={t("phone.descriptionTelnyx")}
-              onSelect={() => onPhoneProviderChange("telnyx")}
             />
           </div>
 
@@ -1190,23 +1149,6 @@ export function SettingsView({
                 </>
               )}
 
-              {phoneProvider === "telnyx" && (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field label={t("phone.apiKey")}>
-                    <Input type="password" placeholder={config.TELNYX_API_KEY || "KEY..."} value={telnyxApiKey} onChange={(event) => onTelnyxApiKeyChange(event.target.value)} />
-                  </Field>
-                  <Field label={t("phone.callControlAppId")}>
-                    <Input value={telnyxCallControlAppId} onChange={(event) => onTelnyxCallControlAppIdChange(event.target.value)} />
-                  </Field>
-                  <Field label={t("common.applicationName")}>
-                    <Input value={telnyxApplicationName} onChange={(event) => onTelnyxApplicationNameChange(event.target.value)} />
-                  </Field>
-                  <Field label={t("phone.telnyxPhoneNumber", "Telnyx Phone Number")}>
-                    <Input placeholder="+15551234567" value={telnyxPhoneNumber} onChange={(event) => onTelnyxPhoneNumberChange(event.target.value)} />
-                  </Field>
-                </div>
-              )}
-
               <details className="rounded-lg bg-muted/40 p-4">
                 <summary className="cursor-pointer text-sm font-medium">{t("common.advanced")}</summary>
                 <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -1219,7 +1161,9 @@ export function SettingsView({
                   </Field>
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">
-                  {translatePhoneConnectionMessage(phoneStatus.connection.message, t)}
+                  {recovery?.enabled && recovery.state !== "idle"
+                    ? connectionLabel(recovery.state, t)
+                    : translatePhoneConnectionMessage(phoneStatus.connection.message, t)}
                 </p>
               </details>
             </Card>
