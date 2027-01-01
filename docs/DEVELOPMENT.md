@@ -64,6 +64,24 @@ pnpm run test:backend:coverage
 The coverage command runs `unittest` under `coverage.py`, fails below the
 configured baseline, and writes `app/backend/coverage.xml`.
 
+### Twilio integration tests
+
+Run just the phone lifecycle suite with the backend virtual environment active:
+
+```bash
+cd app/backend
+python -m unittest discover -s tests -p "test_twilio_integration.py" -v
+```
+
+These tests send signed HTTP and WebSocket events through the FastAPI app,
+follow the stream URL returned in TwiML, and exercise audio conversion,
+session management, tools, Inbox tasks and call records in temporary SQLite
+databases. The realtime provider and Twilio REST requests are simulated.
+No live credentials, tunnel or running server are needed.
+
+The standard backend test command and CI already discover this suite. It
+does not verify carrier delivery, network recovery or live model responses.
+
 ## Manual Backend
 
 ```bash
