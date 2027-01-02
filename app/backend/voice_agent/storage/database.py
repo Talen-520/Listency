@@ -112,8 +112,11 @@ class Database:
 
     def init(self) -> None:
         with self.open_connection() as connection:
+            # Begin inside executescript so schema changes and backfills roll back together.
             connection.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS reservations (
                   task_id INTEGER PRIMARY KEY,
                   start TEXT NOT NULL,

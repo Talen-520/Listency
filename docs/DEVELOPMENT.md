@@ -82,6 +82,33 @@ No live credentials, tunnel or running server are needed.
 The standard backend test command and CI already discover this suite. It
 does not verify carrier delivery, network recovery or live model responses.
 
+### Upgrade from v0.5.1
+
+With the backend virtual environment active, run:
+
+```bash
+cd app/backend
+python -m unittest discover -s tests -p "test_upgrade_v051.py" -v
+```
+
+The suite uses a synthetic shop exported from the released backend
+(`f8033bd`). Keep the SQL and example settings in `tests/fixtures/` independent
+of the current schema. Never substitute a customer's database or credentials.
+Tests check the original fields across two launches, a failed migration and
+retry, settings saves, and the booking lifecycle.
+
+The backend upgrades SQLite in place in a single transaction. Old booking
+requests stay in Inbox until explicitly confirmed. Test-call tasks are marked
+using the original session records. If those logs were already cleared before
+the upgrade, the tasks remain available but may count as real requests.
+The old Gemini default resolves to the new default on read. Retired phone
+providers are disabled; saving settings drops their obsolete configuration.
+
+For installed-app checks, quit Listency and its backend before copying the
+app data directory, including the hidden `.env` and `data/`. Keep this backup
+private. Test on a copy and verify the active agent, Inbox, history and
+settings after a second launch. The suite does not install an OS update.
+
 ## Manual Backend
 
 ```bash
