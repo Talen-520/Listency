@@ -1,22 +1,33 @@
 # Phone Setup
 
-Listency uses Twilio for inbound phone calls. If an older installation used
-a different provider, phone service defaults to Off. Select Twilio and connect
-your number explicitly. Microphone tests do not require a phone number.
+For the [v0.5.1 download](https://github.com/Talen-520/Listency/releases/tag/v0.5.1),
+use **Settings → Phone Connection**. The current `main` branch uses
+**Settings → Phone** and supports Twilio only. After upgrading from a retired
+provider the selection becomes Off. Existing call records are retained.
 
-## How Automatic Phone Setup Works
+## Connect a Twilio number
 
-Packaged Listency builds include a cloudflared sidecar. When the user chooses
-Connect Phone:
+1. Save an OpenAI or Gemini key, select an agent and complete a microphone
+   **Test Call**. End the test. No Twilio number is needed for this step.
+2. Choose a voice-enabled Twilio number you control. For a first test use a
+   dedicated number. Record its previous voice URL and status callback before
+   continuing: **Connect Phone changes both destinations**.
+3. Select Twilio and automatic connection. Enter the Account SID, Auth Token
+   and number with country code. Save the settings and choose **Connect Phone**.
+4. Keep Listency open and the computer awake. Wait for **Ready**, then call the
+   number. Check the latest outcome in Settings and the session in Logs.
+5. To stop the tunnel, use **Stop Connection**, not the runtime button.
+   This does not restore the number's previous routing. Restore it in Twilio
+   if you are returning the number to another service.
 
-1. The local backend starts a public cloudflared tunnel.
-2. The development build allows only the selected provider's inbound callbacks
-   and media stream on the public host. Local phone management APIs stay private.
-3. The selected phone provider webhook is updated to the current tunnel URL.
-4. An inbound call starts a realtime session only when the phone provider sends
-   the call/media events.
+Packaged builds include cloudflared. For source development, install it on
+PATH or set `CLOUDFLARED_BIN`. The automatic tunnel is temporary. Check
+readiness after restarting Listency and reconnect before taking calls.
+On v0.5.1, reconnect manually if the tunnel address changes.
 
-Normal local app APIs remain blocked from the public tunnel host.
+In `main`, non-local hosts can reach only signed Twilio callbacks and the
+media WebSocket. Keep the original Host, path, query and signature header
+when using a reverse proxy. Do not expose management endpoints.
 
 ## Automatic recovery
 
@@ -43,34 +54,24 @@ Recovery restores future inbound calls. It cannot resume a dropped call or
 record calls that Twilio could not deliver. After an outage, verify readiness
 and place a test call.
 
-## Twilio Setup
+## Notifications
 
-Required values in Settings:
+On `main`, **Settings → Notifications** controls booking requests, missed calls
+and staff follow-ups. In-app alerts open the related Inbox task. Desktop
+delivery is optional, requires OS permission and uses generic text while
+the app is in the background. The first successful Inbox refresh establishes
+a baseline, so existing tasks do not generate a burst of alerts.
 
-- Account SID
-- Auth Token
-- Twilio phone number
-
-Then:
-
-1. Choose Twilio as the phone provider.
-2. Save Settings.
-3. Choose Connect Phone.
-4. Wait for tunnel and webhook readiness.
-5. Call the Twilio number.
-6. Use the Phone Setup Guide in Settings to confirm the latest call reached
-   Listency and did not end with a provider or network failure.
-
-Twilio trial accounts may restrict calls to verified caller IDs. Paid accounts
-can receive calls from normal caller numbers once the number and voice
-capabilities are configured.
+Only calls reported to Listency can create missed-call tasks. A connection
+outage alert describes the connection, not a count of callers who tried to
+reach the number.
 
 ## Staff and bookings
 
 These instructions apply to the development build, not the v0.5.1 downloads.
 Start with the Dashboard checklist. Use **Agent** to create a template-based
 assistant, review its tools, then check the microphone waveform in **Test Call**.
-The call limit in **Settings** applies to new sessions only (default 5 minutes,
+The call limit in **Settings → General** applies to new sessions only (default 5 minutes,
 up to 60). Longer calls can increase provider usage.
 
 ### Staff transfers
@@ -129,21 +130,14 @@ cancellations. Check highlighted bookings in Google Calendar and refresh
 after resolving differences. If Google cannot be reached, local bookings
 remain visible. Verify Google Calendar before retrying an interrupted write.
 
-## Logs And Debugging
+## Troubleshooting
 
-Use:
+| Symptom | Check |
+| --- | --- |
+| Cannot connect | Check the backend on Dashboard, then the phone setup guide, number, credentials and connector in Settings. |
+| Ready but no call in Logs | Compare the current tunnel with both Twilio callbacks. Check Twilio call records and Debugger for delivery errors. |
+| Call connected but no answer | Check the associated session, AI key, provider status and end reason. Repeat a microphone test to isolate the AI provider. |
+| Transfer failed | Check business hours, shift, destination and the dial result. Review the callback task in Inbox. |
 
-- Settings phone status for connection/provisioning state
-- Settings Phone Setup Guide for the next setup or test step
-- Settings phone outcome summary for the latest call result and recent 24-hour failure count
-- Dashboard readiness for backend/runtime/provider checks
-- Logs for owner-readable phone outcomes, suggested next steps, and linked session detail
-- Twilio Debugger panel for recent Twilio webhook/API alerts
-
-Useful outcomes to confirm during testing:
-
-- caller hangup
-- AI hangup
-- provider failure
-- tunnel or webhook provisioning failure
-- realtime provider failure
+For live validation after reconnect, use the [installed-app checklist](ALPHA_TESTING.md#live-phone-checks).
+Never include credentials, caller numbers or raw transcripts in an issue.

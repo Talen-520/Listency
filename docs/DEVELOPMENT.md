@@ -3,15 +3,18 @@
 ## Requirements
 
 - Python 3.11+
-- Node.js with Corepack enabled
-- pnpm
-- Rust and Cargo for Tauri
-- PyInstaller when building distributable backend sidecars
+- Node.js (CI uses 22) and pnpm 10.33.2, as pinned in the root `package.json`.
+  If using Corepack, run `corepack enable` once. An existing pnpm installation also works.
+- Only for desktop builds: Rust, Cargo and the native Tauri toolchain.
+- Only for packaging: PyInstaller in the Python environment used by the sidecar builder.
+
+Run command blocks from the repository root unless noted. These instructions
+describe `main`; the [published app](https://github.com/Talen-520/Listency/releases/latest)
+may have different settings and features.
 
 ## Recommended Local Development
 
 ```bash
-corepack enable
 pnpm run dev:web
 ```
 
@@ -28,10 +31,11 @@ After the first run, unchanged dependencies are skipped. Use this mode for most
 React, shadcn, Tailwind, and page-level UI work because browser DevTools and
 Vite HMR are faster than the full Tauri shell loop.
 
-If a compatible backend is already healthy on `127.0.0.1:8765`, the helper
-reuses it. If the port is occupied by an older backend that is missing current
-API routes, the helper stops with a stale-process message so you can restart the
-current backend cleanly.
+Use the URL printed by Vite if 5173 is occupied. The backend stays on 8765.
+The helper reuses a process if both `/health` and `/agents` succeed. This does
+not verify every route or enable reload on the reused process. If you see old
+behavior or a port conflict, identify and quit the old Listency instance
+before retrying. Ctrl+C stops only processes started by this helper.
 
 ## Full Desktop App Verification
 
@@ -46,8 +50,10 @@ Use it when you need to verify desktop behavior:
 - microphone permissions;
 - app data paths;
 - native window, app icon, and dock behavior;
-- phone tunnel sidecar behavior;
-- packaged-app parity.
+- native notifications and shell integration.
+
+Development is not an installed-app test. Verify the bundled backend,
+cloudflared and updater separately with a [packaged build](ALPHA_TESTING.md).
 
 ## Backend Tests
 
@@ -62,7 +68,15 @@ pnpm run test:backend:coverage
 ```
 
 The coverage command runs `unittest` under `coverage.py`, fails below the
-configured baseline, and writes `app/backend/coverage.xml`.
+40% threshold in `app/backend/pyproject.toml`, and writes `app/backend/coverage.xml`.
+
+### Local evaluations
+
+Open **Evaluations** to run all ten scenarios, select a subset or retry failed
+checks. The runner creates an isolated SQLite database per scenario and saves
+the results in the app database. Review the tool calls and tasks, not just
+the pass count. These checks do not evaluate live model responses or exercise
+a phone network.
 
 ### Twilio integration tests
 
@@ -101,15 +115,23 @@ The backend upgrades SQLite in place in a single transaction. Old booking
 requests stay in Inbox until explicitly confirmed. Test-call tasks are marked
 using the original session records. If those logs were already cleared before
 the upgrade, the tasks remain available but may count as real requests.
-The old Gemini default resolves to the new default on read. Retired phone
+On `main`, the previous Gemini default (`gemini-3.1-flash-live-preview`)
+resolves to `gemini-3.8-live` on read. OpenAI defaults to `gpt-realtime-2.1`. Retired phone
 providers are disabled; saving settings drops their obsolete configuration.
 
 For installed-app checks, quit Listency and its backend before copying the
-app data directory, including the hidden `.env` and `data/`. Keep this backup
-private. Test on a copy and verify the active agent, Inbox, history and
+app data directory, including the hidden `.env` and `data/`:
+
+- macOS: `~/Library/Application Support/com.voiceagent.local/`
+- Windows: `%LOCALAPPDATA%\com.voiceagent.local\`
+
+Keep this backup private. Test on a copy and verify the active agent, Inbox, history and
 settings after a second launch. The suite does not install an OS update.
 
 ## Manual Backend
+
+The following shell commands use macOS syntax. In Windows PowerShell, use
+`py -3 -m venv .venv` and `.\.venv\Scripts\Activate.ps1` instead.
 
 ```bash
 cd app/backend
@@ -127,11 +149,12 @@ pnpm install
 pnpm run tauri:dev
 ```
 
-The Tauri shell checks `127.0.0.1:8765` and starts a local backend automatically
-when no backend is already running. During development, it falls back to
-`app/backend/.venv` when no bundled sidecar is present.
+Tauri scans loopback ports 8765 through 8785 before starting a backend.
+It can reuse an existing instance. See [Architecture](#architecture) for the
+selection rules and data paths.
 
-For a browser-only frontend without the helper script:
+For a browser-only frontend without the helper script, start the manual backend
+first, then use a second terminal:
 
 ```bash
 cd app/desktop
@@ -146,146 +169,108 @@ http://127.0.0.1:5173/
 
 ## Packaging Helpers
 
-Build sidecars:
+Run `pnpm run setup` first. Install PyInstaller into the backend environment
+(`app/backend/.venv/bin/python -m pip install pyinstaller`, or
+`app\backend\.venv\Scripts\python.exe -m pip install pyinstaller` on Windows).
+Use the same unsigned build steps as platform smoke CI. No updater key is needed.
 
 ```bash
 pnpm --dir app/desktop run backend:sidecar
+cargo test --manifest-path app/desktop/src-tauri/Cargo.toml
+pnpm --dir app/desktop run backend:sidecar:smoke
 pnpm --dir app/desktop run cloudflared:sidecar
 ```
 
-Build a local Tauri bundle with sidecars:
+Quit running Listency instances before launcher smoke tests. Use a test OS
+account, since the launcher uses the normal application data directory.
+
+**macOS**
 
 ```bash
-pnpm --dir app/desktop run tauri:build:sidecar
-```
-
-Build only the Tauri shell:
-
-```bash
-pnpm --dir app/desktop run tauri:build
-```
-
-## Smoke Checks
-
-Packaged backend sidecar:
-
-```bash
-pnpm --dir app/desktop run backend:sidecar:smoke
-```
-
-macOS launcher:
-
-```bash
+pnpm --dir app/desktop exec tauri build --no-sign --bundles app
 pnpm --dir app/desktop run macos:launcher:smoke
 ```
 
-Windows launcher:
+If a different service owns 8765, set `LISTENCY_SMOKE_PORT` to the first free
+port through 8785. This changes the smoke probe, not the launcher's choice.
 
-```bash
+**Windows** (leave 8765 free for the probe)
+
+```powershell
+pnpm --dir app/desktop exec tauri build --no-sign --bundles nsis
+pnpm --dir app/desktop run windows:portable
+pnpm --dir app/desktop run windows:subsystem:check
 pnpm --dir app/desktop run windows:launcher:smoke
 ```
 
-Backend WebSocket:
-
-```bash
-cd app/backend
-source .venv/bin/activate
-python ../../scripts/smoke_ws.py
-```
+These tests check startup and shutdown, not actual carrier calls or an OS
+upgrade. For signed updater artifacts see the [release workflow](RELEASE.md).
 
 ## Required Check Matrix
 
-Choose the smallest check set that covers the behavior changed.
+Run `git diff --check` for every change. Combine rows when a change spans areas.
 
-Backend behavior changes:
+| Change | Local verification |
+| --- | --- |
+| Backend, prompts, storage, phone or tests | `pnpm run test:backend`; use `pnpm run test:backend:coverage` for coverage |
+| Desktop UI, translations or desktop assets | `pnpm run build` |
+| Tauri, sidecars, packaging or launcher | Frontend build and [packaging helpers](#packaging-helpers) on the target OS |
+| Workflows, release scripts or release guide | `pnpm run version:check`, `pnpm run test:release`, build the backend sidecar **before** Cargo tests (Tauri validates the external binary) |
+| Other documentation | Check local links, anchors and examples |
 
-- Applies to `app/backend/voice_agent/**`, backend tests, prompts, storage,
-  tools, providers, phone, tunnel, config, and regression fixes.
-- Run:
+On pushes and pull requests to `main`, macOS and Windows packaged smoke skip
+changes limited to Markdown, `docs/` and root `assets/`. They retain diagnostic
+logs, not installers. Coverage runs for backend changes, backend test scripts,
+root `package.json` or the coverage workflow. All three can also be dispatched
+manually. Release Draft is separate; a regular branch push does not publish an app.
 
-```bash
-cd app/backend
-python -m unittest discover -s tests
-git diff --check
-```
+## Architecture
 
-Frontend UI, i18n, or asset changes:
-
-- Applies to `app/desktop/src/**`, `app/desktop/public/**`, and desktop UI
-  assets.
-- Run:
-
-```bash
-pnpm --dir app/desktop run build
-git diff --check
-```
-
-Desktop shell, sidecar, packaging, or Tauri changes:
-
-- Applies to `app/desktop/src-tauri/**`, sidecar scripts, launcher smoke
-  scripts, bundle icons, and release packaging scripts.
-- Run on macOS:
-
-```bash
-pnpm --dir app/desktop run build
-pnpm --dir app/desktop run backend:sidecar
-cargo test --manifest-path app/desktop/src-tauri/Cargo.toml
-pnpm --dir app/desktop run backend:sidecar:smoke
-pnpm --dir app/desktop run macos:launcher:smoke
-git diff --check
-```
-
-- For Windows-specific behavior, push and verify
-  `.github/workflows/windows-packaged-smoke.yml`.
-
-GitHub Actions or release workflow changes:
-
-- Applies to `.github/workflows/**`, `docs/RELEASE.md`, and release scripts.
-- Run:
-
-```bash
-pnpm --dir app/desktop run backend:sidecar
-cargo test --manifest-path app/desktop/src-tauri/Cargo.toml
-git diff --check
-```
-
-Tauri validates configured `externalBin` files while compiling tests, so the
-backend sidecar must exist before `cargo test` on a clean checkout. The CI
-workflows preserve this order on both platforms.
-
-- The platform smoke workflows validate packaged startup and retain diagnostic
-  logs only. They do not publish duplicate installers or portable archives.
-- Full macOS and Windows artifacts are generated only by the Release Draft
-  workflow, which requires an explicit release tag matching the synchronized
-  source version, such as `v0.5.0`.
-- After pushing, verify the affected GitHub Actions workflow.
-
-Documentation-only changes:
-
-- Applies to `README.md`, translated README files, `docs/**`, and local
-  agent/update notes.
-- Run:
-
-```bash
-git diff --check
-```
-
-If a required check cannot run locally, include the reason in the PR, commit
-note, or release handoff and rely on the matching CI workflow when available.
+- **Startup.** `app/desktop/src-tauri/src/lib.rs` reuses a backend reporting
+  `listency-backend` (and connector availability if cloudflared is bundled).
+  Otherwise it launches the backend on the first available port in 8765–8785.
+  React obtains the URL through `backend_base_url`. Closing the app stops a
+  backend it started, not an independently running process.
+- **Data.** Source runs default to the repository root. The packaged sidecar
+  sets `VOICE_AGENT_ROOT` to the OS local app data directory for
+  `com.voiceagent.local`. That root contains `.env` and
+  `data/voice_agent.sqlite3`. Keep both private. Settings uses `PATCH /config`
+  for independent provider and phone saves; tool switches and call duration
+  live in SQLite.
+- **Audio.** Test Call opens a local WebSocket. Twilio instead posts a signed
+  inbound webhook and opens a signed media WebSocket through the tunnel.
+  The phone bridge converts 8 kHz mu-law to provider PCM and back. Both paths
+  use `SessionManager`, the active agent, business hours and enabled tools.
+  The configured time limit is captured when a session starts.
+- **Recovery.** Provider reconnect during a session and [phone tunnel recovery](PHONE_SETUP.md#automatic-recovery)
+  are separate. Only Twilio inbound, status, dial-result and media routes
+  accept non-local hosts. Preserve the public Host header through any proxy.
+- **Bookings.** Tools capture requests. Owner actions create, move or cancel
+  reservations. Google changes reconcile for the visible date range. SMS is
+  opt-in per action, not sent on inbound calendar changes.
+- **Reporting.** Dashboard uses business-local midnight (computer timezone
+  fallback). Inbox keeps earlier open work. Analytics compares consecutive
+  equal-length windows. See [notification limits](PHONE_SETUP.md#notifications).
 
 ## Project Structure
 
 ```text
 app/backend/
   voice_agent/
+    main.py       FastAPI routes, service wiring and public-host restrictions
+    analytics.py  call trends and conversion metrics
+    evaluations.py isolated workflow checks
+    calendar/     availability, reservations and Google synchronization
     config/       local .env and path helpers
     core/         runtime and session lifecycle
     phone/        Twilio adapter, media stream bridge and connection recovery
     providers/    OpenAI Realtime and Gemini Live transports
     storage/      SQLite persistence
     tools/        local tool registry and built-in tools
+    tunnel/       cloudflared process and readiness checks
 
 app/desktop/
+  src/App.tsx     application state and page routing
   src/app/        shell and navigation
   src/assets/     UI brand icon and runtime animation assets
   src/features/   page-level UI
@@ -297,16 +282,11 @@ app/desktop/
   src-tauri/      native Tauri shell and generated bundle icons
 
 docs/             public project documentation
-update_logs/      commit-by-commit development notes
-scripts/          helper scripts
+scripts/          developer setup, smoke checks and release helpers
 ```
 
-Agent-facing notes are kept in the ignored `.agent/` directory.
+## Before Pushing
 
-## Commit Checklist
-
-1. Run focused checks for the area changed.
-2. Run `git diff --check`.
-3. Add or update an `update_logs/YYYY-MM-DD-short-title.md` note.
-4. Stage only intended files.
-5. Commit and push when requested.
+Review the staged diff and run `git diff --cached --check`. Keep credentials,
+customer records, build outputs and local notes out of commits. Report any
+checks you could not run, and verify the relevant CI jobs after pushing.

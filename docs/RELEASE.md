@@ -10,41 +10,34 @@ which remain intentionally outside the current release.
 
 ## Updater Key
 
-Generate the updater key once and keep the private key for the lifetime of the
-application:
-
-```bash
-pnpm --dir app/desktop exec tauri signer generate -w ~/.tauri/listency-updater.key
-```
-
-The public key belongs in `app/desktop/src-tauri/tauri.conf.json`. Add the full
-private-key file contents to the repository Actions secret:
-
-```text
-TAURI_SIGNING_PRIVATE_KEY
-```
-
-The current key is passwordless, so no password secret is required. Never
-commit the private key. Back it up securely: replacing or losing it prevents
-already-installed Listency apps from accepting future updates.
+Listency already has an updater identity. Do **not** generate a new key for
+a release. The public key lives in `app/desktop/src-tauri/tauri.conf.json`.
+The corresponding private key is supplied through the repository Actions
+secret `TAURI_SIGNING_PRIVATE_KEY`. A missing secret is a release blocker,
+not a reason to replace the key. Never commit or print it.
 
 ## Version And Tag
 
-The root `package.json` version is authoritative. Update all application version
-files together:
+Choose a **new, unused** semantic version. The version in the root
+`package.json` may still match the previous release during development.
+Check [existing releases and drafts](https://github.com/Talen-520/Listency/releases)
+before preparing the candidate.
+
+Replace `X.Y.Z` below with the agreed version. The sync command updates both
+package manifests, Cargo.toml, the Tauri config and Python project/package
+versions. Review and commit those changes before dispatching the workflow.
 
 ```bash
-pnpm run version:sync -- --set 0.5.1
+pnpm run version:sync -- --set X.Y.Z
 pnpm run version:check
+node scripts/sync_version.mjs --check --tag vX.Y.Z
+pnpm run test:release
 ```
 
-Release tags must exactly match the source version:
-
-```text
-source version 0.5.1 -> release tag v0.5.1
-```
-
-The release workflow fails before packaging if the versions or tag differ.
+Do not reuse a published tag. If a release exists, the workflow replaces
+its notes and same-named assets **without changing its published/draft state**.
+Rerunning against a published tag can modify live downloads. For a retry
+of an unpublished draft, confirm its target commit and recheck the notes.
 
 ## Create A Release
 
@@ -54,8 +47,10 @@ Open:
 Actions -> Release Draft -> Run workflow
 ```
 
-Enter the matching release tag explicitly. Pushing a matching `v*` Git tag also
-starts the workflow.
+Select the tested commit's branch and enter the matching `vX.Y.Z` tag.
+Alternatively, pushing a `v*` tag starts the workflow. Do not do both.
+New entries are drafts. Review the generated notes and prerelease flag before
+publishing. A push to `main` alone does not create a release.
 
 Both platform jobs run:
 
@@ -69,15 +64,16 @@ Both platform jobs run:
 
 ## Release Assets
 
-The draft includes:
+The draft contains two platform archives, `listency-macos-vX.Y.Z.zip`
+(app ZIP and DMG if produced) and `listency-windows-vX.Y.Z.zip` (installer
+and portable folder). Each includes `SHA256SUMS.txt`, `SIGNING_STATUS.txt`
+and updater metadata. Verify `signed=false` and `updater_signed=true`.
 
-- macOS app ZIP and DMG
-- Windows NSIS installer and portable app archive
-- signed macOS `.app.tar.gz` updater package and `.sig`
-- signed Windows NSIS updater package and `.sig`
-- `latest.json` for the Tauri static update endpoint
-- per-platform and top-level SHA-256 checksums
-- `SIGNING_STATUS.txt` and smoke logs
+Top-level assets include the macOS `.app.tar.gz` and Windows NSIS installer,
+each with a detached `.sig`, plus `latest.json`, `RELEASE_NOTES.md`,
+`SHA256SUMS-all.txt` (release downloads) and `SHA256SUMS-files.txt` (staged
+files). Verify both targets in the manifest and test the extracted builds
+using the [installed-app checklist](ALPHA_TESTING.md#installed-app-checklist).
 
 The packaged app reads:
 
@@ -92,42 +88,25 @@ and therefore are not offered to normal installed apps.
 ## Automatic Update Validation
 
 `v0.5.0` is the first updater-capable Listency version. Users on `v0.4.x` or
-earlier must install it manually once.
+earlier must manually install a current release once.
 
 For every release after `v0.5.0`, validate on clean macOS and Windows machines:
 
-1. Install the previous updater-capable version.
+1. Install the previous updater-capable version and create synthetic test data. Quit and [back up the app data](DEVELOPMENT.md#upgrade-from-v051).
 2. Publish the new release as Latest.
-3. Start the old app and open `Settings -> Application Updates`.
-4. Confirm the new version, notes, and download progress appear.
+3. Open **Settings → Application Updates** in v0.5.1, or **Settings → General** in builds with section tabs.
+4. Confirm the new version and notes appear. Defer the update.
 5. Start a Test Call and confirm installation is blocked.
-6. End the call, choose `Install and Restart`, and confirm the app restarts on
-   the new version.
+6. End the call, start the update from Settings, and check download progress
+   and restart into the new version.
 7. Confirm API keys, business data, agents, SQLite logs, and phone configuration
-   remain intact.
+   remain intact after reopening. Verify any [intentional migrations](DEVELOPMENT.md#upgrade-from-v051).
 8. Confirm the backend starts online and exits when Listency closes.
 
-The workflow validates both platform updater packages and signatures before it
-creates the draft. A true old-app-to-new-app installation test still requires
-two published updater-capable versions and a clean machine for each OS.
+CI checks for updater artifacts, nonempty signatures and distinct platform
+targets. Only an installed-app test checks acceptance by the previous client.
+Record both platforms separately. Synthetic database tests do not replace
+this step.
 
-## macOS Gatekeeper
-
-Unsigned macOS builds can show `"Listency" is damaged and can't be opened`.
-For builds downloaded from this repository, remove the quarantine flag after
-installing or extracting the app:
-
-```bash
-xattr -dr com.apple.quarantine /path/to/Listency.app
-```
-
-## Windows SmartScreen
-
-Unsigned Windows builds can show browser, Defender, or SmartScreen warnings.
-For builds downloaded from this repository, open PowerShell in the release
-folder and remove the Mark-of-the-Web flag:
-
-```powershell
-Unblock-File .\Listency_*_x64-setup.exe
-Get-ChildItem .\portable -Recurse | Unblock-File
-```
+For platform-specific installation warnings and file verification, see
+[Unsigned Build Testing](ALPHA_TESTING.md#checksum-verification).

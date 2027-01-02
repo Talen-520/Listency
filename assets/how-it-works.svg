@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="title desc">
   <title id="title">Listency architecture flow diagram</title>
-  <desc id="desc">A local desktop app captures audio, talks to a local FastAPI backend, calls realtime AI providers, executes local tools, and stores local configuration and logs.</desc>
+  <desc id="desc">Microphone tests pass through the desktop app. Twilio phone calls reach the backend through a tunnel. Both use the same session manager, realtime AI providers and local storage.</desc>
   <defs>
-    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
       <path d="M2,2 L10,6 L2,10 Z" fill="#111111" />
     </marker>
-    <marker id="arrow-muted" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+    <marker id="arrow-muted" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M2,2 L10,6 L2,10 Z" fill="#6f6f6f" />
     </marker>
     <style>
@@ -34,9 +34,9 @@
   <text class="small" x="86" y="222">operator setup</text>
 
   <rect class="soft" x="56" y="328" width="184" height="108" rx="18" />
-  <text class="label" x="86" y="366">Caller Audio</text>
-  <text class="small" x="86" y="392">mic today</text>
-  <text class="small" x="86" y="416">phone provider later</text>
+  <text class="label" x="86" y="366">Test Call</text>
+  <text class="small" x="86" y="392">microphone</text>
+  <text class="small" x="86" y="416">and speakers</text>
 
   <rect class="panel" x="300" y="128" width="292" height="420" rx="24" />
   <text class="title" x="330" y="174">Desktop App</text>
@@ -54,11 +54,11 @@
 
   <rect class="panel" x="662" y="128" width="340" height="506" rx="24" />
   <text class="title" x="692" y="174">Local Backend</text>
-  <text class="tiny" x="692" y="199">FastAPI on 127.0.0.1:8765</text>
+  <text class="tiny" x="692" y="199">FastAPI on 127.0.0.1 (ports 8765-8785)</text>
 
   <rect class="card" x="692" y="230" width="280" height="74" rx="16" />
   <text class="label" x="718" y="268">Session Manager</text>
-  <text class="small" x="718" y="290">5 minute conversation limit</text>
+  <text class="small" x="718" y="290">5 min by default</text>
 
   <rect class="card" x="692" y="334" width="128" height="86" rx="16" />
   <text class="label" x="718" y="370">Config</text>
@@ -66,7 +66,7 @@
 
   <rect class="card" x="844" y="334" width="128" height="86" rx="16" />
   <text class="label" x="870" y="370">SQLite</text>
-  <text class="small" x="870" y="394">logs + calls</text>
+  <text class="small" x="870" y="394">calls, tasks</text>
 
   <rect class="card" x="692" y="454" width="280" height="110" rx="16" />
   <text class="label" x="718" y="492">Tool Registry</text>
@@ -74,7 +74,7 @@
   <text class="small" x="718" y="542">transfer, end_call</text>
 
   <rect class="panel" x="1072" y="188" width="160" height="300" rx="24" />
-  <text class="title" x="1102" y="234">Providers</text>
+  <text class="title" x="1094" y="234">Providers</text>
   <text class="tiny" x="1102" y="259">Realtime APIs</text>
 
   <rect class="card" x="1102" y="292" width="100" height="58" rx="14" />
@@ -83,23 +83,33 @@
   <rect class="card" x="1102" y="386" width="100" height="58" rx="14" />
   <text class="small" x="1121" y="421">Gemini</text>
 
-  <path class="line" d="M240 204 H330" />
-  <path class="line2" d="M240 382 H330" />
-  <path class="line2" d="M562 287 H692" />
-  <path class="line2" d="M562 435 C610 435 620 267 692 267" />
-  <path class="muted-line" d="M562 254 C620 194 632 174 692 174" />
-  <path class="line" d="M832 304 V334" />
+  <path class="line" d="M240 204 H265 V250 H330" />
+  <path class="line2" d="M240 392 H278 V434 H330" />
+  <path class="line2" d="M562 272 H692" />
+  <path class="line2" d="M562 435 H640 V297 H692" />
+  <path class="muted-line" d="M562 254 C620 194 632 174 680 174" />
+
   <path class="line" d="M794 304 C758 312 756 322 756 334" />
   <path class="line" d="M870 304 C908 312 908 322 908 334" />
   <path class="line2" d="M832 304 V454" />
   <path class="line2" d="M972 267 C1030 267 1044 321 1102 321" />
   <path class="line2" d="M972 267 C1030 267 1044 415 1102 415" />
 
-  <text class="tiny" x="274" y="188">setup</text>
+  <text class="tiny" x="256" y="188">setup</text>
   <text class="tiny" x="256" y="366">audio</text>
-  <text class="tiny" x="588" y="276">HTTP</text>
-  <text class="tiny" x="576" y="404">WebSocket audio</text>
-  <text class="tiny" x="590" y="166">start / stop sidecar</text>
-  <text class="tiny" x="1016" y="300">audio</text>
-  <text class="tiny" x="1008" y="324">events</text>
+  <text class="tiny" x="605" y="258">HTTP</text>
+  <text class="tiny" x="610" y="460">WS</text>
+  <text class="tiny" x="606" y="155">launch</text>
+  <text class="tiny" x="1016" y="247">audio</text>
+  <text class="tiny" x="1012" y="268">events</text>
+
+  <rect class="soft" x="56" y="576" width="184" height="96" rx="18" />
+  <text class="label" x="86" y="614">Twilio</text>
+  <text class="small" x="86" y="642">inbound calls</text>
+  <rect class="card" x="330" y="576" width="232" height="96" rx="18" />
+  <text class="label" x="356" y="614">Phone Tunnel</text>
+  <text class="small" x="356" y="642">cloudflared (auto)</text>
+  <path class="line2" d="M240 624 H330" />
+  <path class="line2" d="M562 624 H678 V316 H708 V304" />
+  <text class="tiny" x="335" y="705">Webhooks and two-way call audio</text>
 </svg>
